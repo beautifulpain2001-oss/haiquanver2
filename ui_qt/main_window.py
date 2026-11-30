@@ -9,7 +9,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QLabel, QListView, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget
 
-from . import icons, theme, widgets
+from . import hover_fx, icons, theme, widgets
 from .frame import BANNERS, Banner
 from .pages_lot import STEPS, LotPage  # noqa: F401 - STEPS giữ ở đây cho code/test cũ
 from .pages_kho import MauPage
@@ -118,6 +118,14 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _c=False, k=key: theme.apply(QApplication.instance(), k))
             tl.addWidget(b)
             self.theme_btns[key] = b
+        self.fx_btn = QPushButton("Hiệu ứng")  # bật/tắt hiệu ứng phóng to khi rê chuột
+        self.fx_btn.setObjectName("chip")
+        self.fx_btn.setCheckable(True)
+        self.fx_btn.setCursor(Qt.PointingHandCursor)
+        self.fx_btn.setToolTip("Nút và thẻ to dần, nổi lên khi rê chuột lại gần. Tắt nếu máy chậm hoặc thấy rối mắt.")
+        self.fx_btn.clicked.connect(self.toggle_fx)
+        tl.addSpacing(10)
+        tl.addWidget(self.fx_btn)
         theme.on_change(self.on_theme)
         self.on_theme(theme.CURRENT)
         rv.addWidget(top)
@@ -134,11 +142,20 @@ class MainWindow(QMainWindow):
                 lab.hide()
         lay.addWidget(right, 1)
         self.setCentralWidget(root)
+        self.fx = hover_fx.HoverFx(self)  # phóng to khi chuột lại gần, nổi lên, nghiêng thẻ khách, sáng dòng bảng
+        self.fx_btn.setChecked(self.fx.enabled)
+        self.fx_btn.setEnabled(hover_fx.animations_allowed())
+        theme.on_change(self.fx.on_theme)
         self.nav.setCurrentRow(0)
         self._folder_sig = None
         self.folder_timer = QTimer(self)  # Danh mục / Tờ khai đang làm theo thư mục THẬT: xóa hay thêm thư mục ngoài Explorer thì danh sách tự đổi
         self.folder_timer.timeout.connect(self.watch_folders)
         self.folder_timer.start(3000)
+
+    def toggle_fx(self):
+        on = self.fx_btn.isChecked()
+        hover_fx.save_on(on)
+        self.fx.set_enabled(on)
 
     def on_theme(self, name):
         """Sau khi đổi kiểu giao diện: tô lại logo, biểu tượng menu và nút, đánh dấu công tắc."""
