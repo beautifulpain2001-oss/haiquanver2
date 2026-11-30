@@ -68,6 +68,8 @@ def batch_values(rec, prof, consts):
     kien = consts.get("kien", num("kien"))  # tổng kiện phần mềm tính (Best: tổng SL / SL mỗi kiện, làm tròn cả lô)
     divs = {float(it.get("div") or 0) for it in items}
     sl_kien = f"{next(iter(divs)):g}" if len(divs) == 1 and next(iter(divs)) > 0 else ""  # định mức khác nhau: không có số chung
+    if consts.get("sl_kien"):  # Best: SL / 20 cố định cho cả lô
+        sl_kien = f"{float(consts['sl_kien']):g}"
     unit = str((items[0].get("unit") if items else "") or prof.get("unit") or "")
     try:
         days = int(float(rec.get("payDays") or prof.get("payDays") or 30))
