@@ -6,3 +6,5 @@ pytesseract>=0.3.10
 pypdfium2>=4.0
 # Giao diện mới (ui_qt/)
 PySide6>=6.7
+# Tạo PDF có lớp chữ để thử (tests/test_po_text_boxes.py)
+reportlab>=4.0
