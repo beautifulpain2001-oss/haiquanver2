@@ -232,6 +232,21 @@ def _install_error_hook(core, parent_getter):
     sys.excepthook = hook
 
 
+def empty_data_dir_text(store):
+    return (f"Thư mục dữ liệu đang chọn chưa có dữ liệu nào:\n{store.base_dir}\n\n"
+            "Vì vậy phần mềm chỉ còn 3 khách có sẵn (Shirai, Kodi, Tesa). Dữ liệu của bạn KHÔNG mất, chỉ là máy này chưa thấy nó.\n\n"
+            "Thường do OneDrive chưa tải thư mục chung về máy này. Cách làm:\n"
+            "1. Mở thư mục trên bằng File Explorer, chờ OneDrive đồng bộ xong (biểu tượng OneDrive hết quay), "
+            "hoặc bấm chuột phải vào thư mục → 'Luôn giữ trên thiết bị này'.\n"
+            "2. Nếu thư mục vẫn trống: vào OneDrive trên web, mục 'Được chia sẻ', bấm 'Thêm lối tắt vào Tệp của tôi' lại cho thư mục Hải quan.\n"
+            "3. Hoặc vào Cài đặt → Đổi thư mục, chọn thư mục HAI_QUAN có dữ liệu thật.\n\n"
+            "Nên tắt phần mềm, đồng bộ xong rồi mở lại, đừng làm chứng từ khi đang thấy thông báo này.")
+
+
+def warn_empty_data_dir(parent, store):
+    QMessageBox.warning(parent, "Chưa thấy dữ liệu khách hàng", empty_data_dir_text(store))
+
+
 def load_fonts():
     """Nạp font Be Vietnam Pro đóng gói kèm phần mềm (thư mục fonts/, giấy phép OFL); không có thì dùng Segoe UI."""
     root = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -252,6 +267,8 @@ def run(core, store, smoke=False):
     win = MainWindow(core, store)
     _install_error_hook(core, lambda: win)
     win.show()
+    if getattr(store, "thu_muc_trong", False) and not smoke:
+        QTimer.singleShot(400, lambda: warn_empty_data_dir(win, store))
     if smoke:
         QTimer.singleShot(3000, app.quit)
     return app.exec()
