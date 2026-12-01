@@ -1320,6 +1320,31 @@ class DedicatedDataStore:
                     self.save_catalog()
                 return
 
+    def rename_item_by_code(self, cust_key, code, new_name, old_name=""):
+        """Người dùng sửa TÊN một dòng hàng có mã (bước kiểm tra dòng → Lưu): đổi tên mục cùng mã trong danh mục của khách, để lần tra mặt
+        hàng / đọc PO sau và MỌI máy dùng chung thư mục đều thấy tên mới (trước đây chỉ dòng của lô đó đổi). Chỉ khách đã học (không đụng
+        Shirai/Kodi/Tesa có bảng tên riêng). Trả số mục đã đổi."""
+        sp = lambda t: re.sub(r"\s+", " ", str(t or "")).strip()  # so tên đúng từng chữ (kể cả dấu), chỉ bỏ khoảng trắng thừa
+        code, new_name = str(code or "").strip(), sp(new_name)
+        if not code or not new_name or cust_key in BUILTIN_CUSTOMERS:
+            return 0
+        n = 0
+        for it in self.custom_items.get(cust_key) or []:
+            if str(it.get("code") or "").strip() != code or sp(it.get("name")) == new_name:
+                continue
+            old = it.get("name") or ""
+            if not old_name or sp(old) == sp(old_name) or len([x for x in self.custom_items[cust_key] if str(x.get("code") or "").strip() == code]) == 1:
+                if sp(it.get("ten_hq")) in ("", sp(old)):
+                    it["ten_hq"] = new_name
+                it["name"] = new_name
+                mem = self._mem_kh(cust_key)
+                if old in mem and new_name not in mem:
+                    mem[new_name] = dict(mem[old])
+                n += 1
+        if n:
+            self.save_catalog()
+        return n
+
     def get_item_norm(self, name, customer=""):
         """Định mức đã nhớ (SL/kiện, kg, HS) của mặt hàng `name`: chỉ trong bảng RIÊNG của khách `customer`.
         Không truyền khách (mã cũ) thì đọc bảng chung kiểu cũ."""
@@ -10920,6 +10945,8 @@ def lot_item_from_values(store, customer, vals, tare_text="1.0", base=None):
     kien = math.ceil(round(qty / div * 1e6) / 1e6) if div > 0 else 0
     net = round_up(qty * kg) if kg > 0 else 0.0
     gross = lot_gross(net, tare_spec)
+    if base is not None and code and re.sub(r"\s+", " ", str(base.get("ten_sp") or "")).strip() != re.sub(r"\s+", " ", name):
+        store.rename_item_by_code(customer, code, name, base.get("ten_sp"))  # sửa tên dòng có mã: danh mục khách (dùng chung mọi máy) nhận tên mới
     # ô mã trống nhưng tên ghi sẵn mã trong ngoặc (tên HQ của Tesa): vẫn nhớ theo mã đó để mục danh mục của mã nhận số vừa sửa
     store.remember_item_norm(name, div, kg, hs, code=code or code_in_name(name), customer=customer)
     if kg > 0 or div > 0:
