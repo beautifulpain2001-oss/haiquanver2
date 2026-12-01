@@ -13,7 +13,7 @@ to lên + bóng; hết gần thì gỡ hẳn để không tốn công vẽ. Vị
 import os
 import sys
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer
+from PySide6.QtCore import QModelIndex, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QFrame, QGraphicsEffect, QPushButton, QWidget
 from shiboken6 import isValid
@@ -354,11 +354,10 @@ class HoverFx(QObject):
                 if vp.rect().contains(lp):
                     idx = v.indexAt(lp)
                     row = idx.row() if idx.isValid() else -1
+            rect = self._row_rect(v, idx, row) if row >= 0 else None
+            if rect is None:
+                row = -1
             if row >= 0:
-                m = v.model()
-                first = v.visualRect(m.index(row, 0))
-                last = v.visualRect(m.index(row, max(0, m.columnCount() - 1)))
-                rect = first.united(last)
                 rect.setLeft(0)
                 rect.setRight(v.viewport().width())
                 if row != st["row"] and st["alpha"] < 0.3:
@@ -377,6 +376,26 @@ class HoverFx(QObject):
             band.alpha = st["alpha"]
             if band.isVisible():
                 band.update()
+
+    @staticmethod
+    def _row_rect(v, idx, row):
+        """Khung cả dòng `row` của view. Với QListView (QAbstractListModel,
+        QStringListModel...) PySide không cho gọi columnCount(): không tham số thì
+        báo 'takes exactly one argument', có tham số thì 'private method' -> coi là 1 cột."""
+        try:
+            m = v.model()
+            if m is None:
+                return None
+            parent = idx.parent() if idx is not None and idx.isValid() else QModelIndex()
+            try:
+                cols = m.columnCount(parent)
+            except Exception:
+                cols = 1
+            first = v.visualRect(m.index(row, 0, parent))
+            last = v.visualRect(m.index(row, max(0, cols - 1), parent))
+            return first.united(last)
+        except Exception:  # hiệu ứng không bao giờ được làm hỏng app
+            return None
 
     def on_theme(self, _name=None):
         for st in self.tables.values():

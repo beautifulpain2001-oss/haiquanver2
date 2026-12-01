@@ -123,3 +123,24 @@ def test_table_row_highlight_follows_cursor(win):
     w._pos = QPoint(-5000, -5000)
     _settle(w, app, 40)
     assert not st["band"].isVisible()
+
+
+def test_list_view_row_highlight_does_not_crash(win):
+    """QListView + QAbstractListModel: columnCount() bắt buộc truyền parent.
+    Trước đây gọi m.columnCount() không tham số -> hộp 'Phần mềm gặp lỗi' khi rê chuột lên danh sách."""
+    from PySide6.QtCore import QStringListModel
+    from PySide6.QtWidgets import QListView
+
+    w, app = win
+    v = QListView(w.centralWidget())
+    v.setModel(QStringListModel(["a", "b", "c"], v))
+    v.setGeometry(300, 300, 300, 200)
+    v.show()
+    ui_shots.pump(app, 0.2)
+    w.fx.scan()
+    assert v in w.fx.tables
+    rect = v.visualRect(v.model().index(1, 0))
+    w._pos = v.viewport().mapToGlobal(rect.center())
+    _settle(w, app)
+    st = w.fx.tables[v]
+    assert st["row"] == 1 and st["band"].isVisible()
