@@ -825,13 +825,57 @@ class ItemsStep(QWidget):
     def po_file_of(self, idx):
         it = self.lot.items[idx] if idx is not None and 0 <= idx < len(self.lot.items) else {}
         path = it.get("po_file") or (self.lot.po_files[-1] if self.lot.po_files else "")
-        return path, max(0, int(it.get("page") or 1) - 1), it.get("box") or self.estimate_box(idx, path)
+        page, box = max(0, int(it.get("page") or 1) - 1), it.get("box") or self.estimate_box(idx, path)
+        if not box:
+            hit = self.text_box(idx, path)
+            if hit:
+                page, box = hit
+        return path, page, box
+
+    def text_boxes(self, path):
+        """Vị trí từng dòng của lô trên PO có lớp chữ (VD Quang Ích), tìm theo mã hàng; tính một lần cho mỗi file PO. {chỉ số dòng: (trang, khung)}."""
+        cache = self.__dict__.setdefault("_text_box_cache", {})
+        idxs = [i for i, x in enumerate(self.lot.items) if (x.get("po_file") or path) == path]
+        key = (path, tuple(str(self.lot.items[i].get("ma_sp") or "") for i in idxs))
+        if key not in cache:
+            res = {}
+            if path and path.lower().endswith(".pdf") and getattr(self.lot.core, "po_scan", None):
+                try:
+                    res = dict(zip(idxs, self.lot.core.po_scan.text_item_boxes(self.lot.core, path, [self.lot.items[i] for i in idxs])))
+                except Exception:  # noqa: BLE001 - không tìm được vị trí thì vẫn xem được trang PO
+                    res = {}
+            cache[key] = res
+        return cache[key]
+
+    def text_box(self, idx, path):
+        if idx is None or not path:
+            return None
+        return self.text_boxes(path).get(idx)
+
+    def text_parts(self, it):
+        """Dòng đã gộp (cùng mã) trên PO có lớp chữ: mọi chỗ mã đó xuất hiện. [(file, trang, [khung...])] hoặc []."""
+        path = it.get("po_file") or (self.lot.po_files[-1] if self.lot.po_files else "")
+        code = str(it.get("ma_sp") or "").strip()
+        if not code or not path.lower().endswith(".pdf") or not getattr(self.lot.core, "po_scan", None):
+            return []
+        try:
+            hits = self.lot.core.po_scan.text_code_boxes(self.lot.core, path, [code]).get(code) or []
+        except Exception:  # noqa: BLE001
+            return []
+        groups = {}
+        for page, box in hits:
+            groups.setdefault(page, []).append(box)
+        return [(path, page, boxes) for page, boxes in groups.items()]
 
     def specs_of(self, idx):
         """Các ô PO cần hiện cho dòng `idx`: dòng thường 1 ô; dòng đã gộp thì mỗi (file, trang) một ô với các khung của những dòng gốc."""
         it = self.lot.items[idx] if idx is not None and 0 <= idx < len(self.lot.items) else {}
         if not it.get("parts"):
             return [self.po_file_of(idx)]
+        if not any(x.get("box") for x in it["parts"]):
+            found = self.text_parts(it)
+            if found:
+                return found
         groups = {}
         for x in it["parts"]:
             path = x.get("po_file") or (self.lot.po_files[-1] if self.lot.po_files else "")
@@ -1006,8 +1050,9 @@ class ItemsStep(QWidget):
         self.show_banner()
         po_path = self.po_file_of(None)[0]
         self.view_btn.setVisible(bool(po_path))
-        if has_read and lot.attention_rows() and not self.viewer_closed_by_user and self.viewer.can_view(po_path) and self.viewer.isHidden():
-            self.show_viewer()  # có dòng cần soát: mở sẵn PO cạnh bảng
+        want = (has_read and lot.attention_rows()) or core.po_view_always(core.PROFILES.get(lot.customer))
+        if want and lot.items and not self.viewer_closed_by_user and self.viewer.can_view(po_path) and self.viewer.isHidden():
+            self.show_viewer()  # có dòng cần soát, hoặc khách luôn xem PO cạnh bảng (Quang Ích): mở sẵn PO bên phải
         self.layout_columns()
         self.empty.setVisible(not lot.items)
         if lot.items:

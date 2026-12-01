@@ -702,6 +702,31 @@ def test_po_viewer_opens_beside_table_and_follows_selected_row(win, tmp_path):
     assert not st.viewer.isVisibleTo(st)
 
 
+def test_quang_ich_po_opens_on_right_and_selected_row_is_highlighted(win, store, tmp_path):
+    """Quang Ích: PO có lớp chữ mở sẵn bên phải; chọn dòng nào thì dòng cùng mã trên PO được tô vàng (tìm theo mã hàng)."""
+    pytest.importorskip("reportlab")
+    from tests.test_po_text_boxes import ROWS, make_po
+    pdf = make_po(tmp_path / "po_qi.pdf")
+    key = store.save_learned_customer("qi", {"name": "CÔNG TY TNHH CÔNG NGHIỆP BAO BÌ QUANG ÍCH VIỆT NAM", "label": "Quang Ích", "mst": "0202266122", "addr": "HP", "unit": "Chiếc"},
+                                      [{"code": c, "name": "Ống giấy trắng", "price": 12395, "div": 300, "kg": 0.696} for c, _ in ROWS[:3]])
+    lot = win.lot.lot
+    lot.customer = key
+    base = dict(lot.new_item_values(), ten_sp="Ống giấy trắng", qty=100, price=12395, kg=0.696, div=300)
+    lot.items = [dict(lot.core.lot_item_from_values(store, key, dict(base, ma_sp=c), "1.0")) for c, _ in ROWS]
+    for it, (c, _q) in zip(lot.items, ROWS):
+        it["ma_sp"] = c
+    lot.po_files = [pdf]
+    win.lot.go(2)
+    st = win.lot.step3
+    assert st.viewer.isVisibleTo(st)  # không có dòng cần soát vẫn mở sẵn PO cho Quang Ích
+    st.table.selectRow(1)
+    box1 = st.viewer.box
+    st.table.selectRow(3)
+    box3 = st.viewer.box
+    assert box1 and box3 and box1 != box3
+    assert sum(y for _x, y in box1) < sum(y for _x, y in box3)  # dòng 4 (lần thứ hai của mã 2V01PRK000013) nằm dưới dòng 2
+
+
 def test_finish_step_merges_info_and_export_and_flags_missing_numbers(win):
     win.lot.step1.cards["kodi"].click()
     win.lot.go(3)

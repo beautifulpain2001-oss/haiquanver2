@@ -6259,6 +6259,14 @@ def code_name_style(prof):
     return (prof or {}).get("nameStyle") == "ma_ten" or "QUANG ICH" in strip_accents_upper(str((prof or {}).get("name") or ""))
 
 
+def po_view_always(prof):
+    """Khách luôn mở sẵn khung xem PO bên phải ở bước kiểm tra dòng (Quang Ích; hoặc khách có showPo = True). Khách khác chỉ mở khi có dòng cần soát."""
+    prof = prof or {}
+    if "showPo" in prof:
+        return bool(prof["showPo"])
+    return "QUANG ICH" in strip_accents_upper(str(prof.get("name") or ""))
+
+
 def code_break_style(prof):
     """Khách ghi ô tên hàng (Hóa đơn VAT / PXK Bkav, Invoice) dạng mã hàng của khách, xuống dòng, rồi tên hàng
     (Richsound: '203019986' + xuống dòng + 'Ống giấy phi 43.5 x 39.5 x 290 mm'; hoặc khách có nameStyle = ma_xuong_ten)."""
