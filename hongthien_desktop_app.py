@@ -1566,7 +1566,8 @@ class DedicatedDataStore:
             for it in self.custom_items.get(key, []):
                 it["tare"] = bi
         lst = self.custom_items.setdefault(key, [])
-        sua, them = [], []
+        sua, them, doi_ten, all_hits = [], [], [], []
+        ghi_de_ten = bool(cm.get("ghi_de_ten"))  # file chuẩn là Invoice thật: mã đã có thì đổi cả TÊN theo file, mở khóa dòng sửa tay, ghi lại số ở Data tổng
         for code, v in table.items():
             hits = [it for it in lst if str(it.get("code") or "").strip() == code]
             if not hits and v["name"]:
@@ -1578,13 +1579,28 @@ class DedicatedDataStore:
             elif hits:
                 sua.append(code)
             for it in hits:
+                if ghi_de_ten and v["name"] and it.get("name") != v["name"]:
+                    old_name = it["name"]
+                    for m in (self.item_mem, self._mem_kh(key)):
+                        m.pop(old_name, None)
+                    if it.get("ten_hq") in (None, "", old_name):
+                        it["ten_hq"] = v["name"]
+                    it["name"] = v["name"]
+                    doi_ten.append(code)
+                if ghi_de_ten:
+                    it.pop("khoa", None)
+                    if v["price"] and not it.get("price"):
+                        it["price"] = v["price"]
                 for f in ("unit", "div", "kg"):
                     if v[f]:
                         it[f] = v[f]
                 mem = self.item_mem.setdefault(it["name"], {"div": 0, "kg": 0, "hs": it.get("hs") or ""})
                 mem.update({f: v[f] for f in ("div", "kg") if v[f]})
                 self._mem_kh(key)[it["name"]] = dict(mem)
-        return {"ma_sua": len(sua), "ma_them": len(them)}
+                all_hits.append(it)
+        if ghi_de_ten and all_hits:
+            self._dm_sync(key, all_hits)  # số chuẩn thành số 'tay' ở Data tổng (thắng số 10 học sai trước đây)
+        return {"ma_sua": len(sua), "ma_them": len(them), "ma_doi_ten": len(doi_ten)}
 
     # ---- Quản lý kg & kiện theo khách (trang Khách hàng → "Kg & kiện theo khách") ------------------------------------
     # Một bảng duy nhất cho mỗi khách: ĐVT, SL/kiện, kg/chiếc của từng mã + bì mỗi dòng. Đây là nguồn chuẩn: lưu ở đây thì ghi
@@ -2280,11 +2296,13 @@ class DedicatedDataStore:
 
     @staticmethod
     def _khach_match(prof, khach):
-        k = clean_str(khach)
+        # So tên khách theo chữ BỎ DẤU (clean_str xóa hẳn chữ có dấu: "Ngọc Hà" -> "ngch" lọt vào "quangch" của Quang Ích)
+        norm = lambda t: re.sub(r"[^a-z0-9]", "", strip_accents_upper(t).lower())
+        k = norm(khach)
         if not k:
             return False
-        names = {clean_str(prof.get("label")), clean_str(prof.get("key"))}
-        full = clean_str(prof.get("name"))
+        names = {norm(prof.get("label")), norm(prof.get("key"))}
+        full = norm(prof.get("name"))
         return k in names or (len(k) >= 3 and k in full) or (bool(full) and full in k)
 
     def dt_items_for(self, cust_key):
