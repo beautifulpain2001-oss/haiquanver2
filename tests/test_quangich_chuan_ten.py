@@ -43,3 +43,35 @@ def test_without_ghi_de_ten_keeps_name(store):
     store.import_learned({"version": "hongthien-hoc-v1", "cap_nhat_ma": {"khach": "Quang Ích", "ma": {"B1": {"name": "Tên mới", "div": 300, "kg": 1}}}})
     it = store.custom_items["qi8"][0]
     assert it["name"] == "Tên cũ" and it["div"] == 300
+
+
+def _qi_store(store, items):
+    store.save_learned_customer("qi7", dict(QI), items)
+    return store
+
+
+def test_learn_invoice_updates_name_by_code_unless_locked(store):
+    items = [{"name": "Ống lõi giấy 77 x 2.3 x 1265mm", "code": "A1", "price": 0, "div": 10, "kg": 0.607, "unit": "Chiếc", "ten_hq": "Ống lõi giấy 77 x 2.3 x 1265mm"},
+             {"name": "Tên tay A2", "code": "A2", "price": 0, "div": 300, "kg": 0.5, "unit": "Chiếc", "khoa": True}]
+    new = [{"name": "Ống giấy trắng 77 x 2.3 x 1265mm", "code": "A1", "div": 300, "kg": 0.696, "unit": "Chiếc"},
+           {"name": "Tên Invoice A2", "code": "A2", "div": 300, "kg": 0.5, "unit": "Chiếc"}]
+    out, added, filled = app.merge_learned_items(items, new)
+    a1, a2 = out
+    assert (a1["name"], a1["ten_hq"], a1["div"], a1["kg"]) == ("Ống giấy trắng 77 x 2.3 x 1265mm", "Ống giấy trắng 77 x 2.3 x 1265mm", 300, 0.696)
+    assert a2["name"] == "Tên tay A2" and added == 0 and filled == 1
+
+
+def test_load_invoice_button_updates_name_in_table_and_save_renames(store):
+    _qi_store(store, [{"name": "Tên ERP", "code": "A1", "price": 0, "div": 10, "kg": 1, "unit": "Chiếc"},
+                      {"name": "Tên khóa", "code": "A2", "price": 0, "div": 10, "kg": 1, "unit": "Chiếc", "khoa": True}])
+    next(x for x in store.custom_items["qi7"] if x["code"] == "A2")["khoa"] = True  # save_learned_customer không giữ cờ khóa: đặt lại
+    rows = store.dinh_muc_rows("qi7")
+    for r in rows:
+        r["_orig"] = {"code": r["code"], "name": r["name"]}
+    inv = {"A1": {"code": "A1", "name": "Tên Invoice", "unit": "Chiếc", "div": 300, "kg": 1},
+           "A2": {"code": "A2", "name": "Tên Invoice 2", "unit": "Chiếc", "div": 300, "kg": 1}}
+    res = app.dinh_muc_ap_invoice(rows, inv)
+    assert rows[0]["name"] == "Tên Invoice" and "name" in rows[0]["_doi"]
+    assert rows[1]["name"] == "Tên khóa" and any(g[1] == "name" for g in res["giu"])
+    store.set_dinh_muc("qi7", rows)
+    assert [x["name"] for x in store.custom_items["qi7"]] == ["Tên Invoice", "Tên khóa"]

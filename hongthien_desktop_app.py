@@ -8368,8 +8368,14 @@ def merge_learned_items(existing, new):
             added += 1
             continue
         changed = False
+        sp = lambda t: re.sub(r"\s+", " ", str(t or "")).strip()
+        if it.get("code") and sp(hit.get("code")) == sp(it.get("code")) and sp(it.get("name")) and sp(hit.get("name")) != sp(it.get("name")) and not hit.get("khoa"):
+            if sp(hit.get("ten_hq")) in ("", sp(hit.get("name"))):  # tên Invoice thắng tên cũ (ERP/PO), cùng mã: đổi cả tên và tên hải quan đang trùng tên
+                hit["ten_hq"] = sp(it["name"])
+            hit["name"] = sp(it["name"])
+            changed = True
         for k, v in it.items():
-            if v in (None, "", 0):
+            if v in (None, "", 0) or k == "name":
                 continue
             if hit.get(k) in (None, "", 0) or (k in ("div", "kg", "unit") and not hit.get("khoa") and hit.get(k) != v):
                 hit[k] = v
@@ -8392,19 +8398,22 @@ def dinh_muc_ap_invoice(rows, inv):
         if v is None:
             continue
         used.add(k)
-        for f in ("div", "kg", "unit"):
+        for f in ("name", "div", "kg", "unit"):
             new = v.get(f)
             if not new:
                 continue
             old = r.get(f)
-            same = (str(old or "").strip().lower() == str(new).strip().lower()) if f == "unit" else abs(float(old or 0) - float(new)) < 1e-9
+            if f == "name":  # tên theo Invoice (chỉ khi khớp theo MÃ; khớp theo tên thì tên đã giống)
+                same = not str(r.get("code") or "").strip() or re.sub(r"\s+", " ", str(old or "")).strip() == re.sub(r"\s+", " ", str(new)).strip()
+            else:
+                same = (str(old or "").strip().lower() == str(new).strip().lower()) if f == "unit" else abs(float(old or 0) - float(new)) < 1e-9
             if same:
                 continue
             ma = r.get("code") or r.get("name")
             if r.get("khoa"):
                 res["giu"].append((ma, f, old, new))
             else:
-                r[f] = new
+                r[f] = re.sub(r"\s+", " ", str(new)).strip() if f == "name" else new
                 r.setdefault("_doi", set()).add(f)
                 res["doi"].append((ma, f, old, new))
     for k, v in inv.items():
