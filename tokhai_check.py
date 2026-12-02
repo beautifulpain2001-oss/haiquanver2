@@ -92,8 +92,11 @@ def parse_vn_num(v):
         return 0.0
 
 
-_RE_PO = re.compile(r"Po[\s.]*No[\s.:]*([A-Za-z0-9\-]+)", re.I)
-_RE_CUT = re.compile(r"(?:,?\s*Po[\s.]*No\b|\.\s*Hàng mới)", re.I)
+# PO trong mô tả: 'Po.No 202639HT' (Shirai...) hoặc 'PO:8600229849' (Tesa: '...gỗ thông ),PO:8600229849.Mới 100%').
+_RE_PO = re.compile(r"\bP\.?O(?:[\s.]*No[\s.:]*|\s*:\s*)([A-Za-z0-9\-]+)", re.I)
+# Phần đuôi bỏ đi khi so tên: PO (hai kiểu trên) và '. Hàng mới 100%' / '.Mới 100%'.
+_RE_CUT = re.compile(r"(?:,?\s*\bP\.?O(?:[\s.]*No\b|\s*:)|\.\s*Hàng mới|\.\s*Mới\s*100)", re.I)
+_RE_NEW = re.compile(r"hàng mới|\bmới\s*100", re.I)
 _RE_TOONG = re.compile(r"^giấy\s+tổ\s+ong\s+", re.I)
 _RE_PXK = re.compile(r"PXK[A-Za-z]*\s*(?:số|so|:)?\s*[:.]?\s*(\d{4,})", re.I)
 
@@ -109,7 +112,7 @@ def clean_po(s):
 
 
 def clean_tk_desc(s):
-    """Mô tả tờ khai bỏ phần 'Po.No ...' / '. Hàng mới 100%' và dấu phẩy cuối."""
+    """Mô tả tờ khai bỏ phần 'Po.No ...' / ',PO:...' / '. Hàng mới 100%' / '.Mới 100%' và dấu phẩy cuối."""
     s = nfc(s)
     m = _RE_CUT.search(s)
     if m and m.start() > 0:
@@ -372,7 +375,7 @@ def read_tk_items(g, tk_seq=1, started=False):
             "tag": f"TK{tk_seq}-{tag}", "tk": tk_seq, "descFull": d["desc"], "raw": raw, "key": norm_tk_key(raw),
             "qty": d["q1"], "net": d["q2"], "price": d["price"], "amount": d["amount"], "hs": d["hs"],
             "u1": d["u1"].upper(), "u2": d["u2"].upper(), "cur": d["cur"] or "VND", "pu": d["pu"], "taxP": d["taxP"], "taxV": d["taxV"],
-            "po": extract_po(d["desc"]), "origOK": "hàng mới" in nfc(d["desc"]).lower(),
+            "po": extract_po(d["desc"]), "origOK": bool(_RE_NEW.search(nfc(d["desc"]))),
         })
     return items, tk_seq, seen
 
@@ -435,21 +438,26 @@ def invoice_rows(core, rec):
     return out
 
 
+def _po_miss(tk, r):
+    """1 khi dòng tờ khai ghi PO khác PO của dòng Invoice (lô nhiều PO cùng một mã hàng: ghép đúng dòng cùng PO trước)."""
+    return int(bool(tk["po"] and r["po"]) and tk["po"].lower() not in r["po"].lower())
+
+
 def _match_exact(tk, inv, used):
     best, best_sc = None, None
     for j, r in enumerate(inv):
         if used[j] or tk["key"] not in r["keys"]:
             continue
-        sc = abs(r["qty"] - tk["qty"]) * 1000 + abs(r["price"] - tk["price"])
+        sc = (_po_miss(tk, r), abs(r["qty"] - tk["qty"]) * 1000 + abs(r["price"] - tk["price"]))
         if best_sc is None or sc < best_sc:
             best, best_sc = j, sc
-        if sc == 0:
+        if sc == (0, 0):
             break
     return best
 
 
 def _match_fuzzy(tk, inv, used):
-    best, best_d = None, 999999
+    best, best_d = None, (2, 999999)
     key = tk["key"]
     for j, r in enumerate(inv):
         if used[j]:
@@ -457,8 +465,8 @@ def _match_fuzzy(tk, inv, used):
         for k in r["keys"]:
             if abs(len(key) - len(k)) <= 3 and max(len(key), len(k)) > 4:
                 d = levenshtein(key, k)
-                if d < best_d and d <= 3:
-                    best, best_d = j, d
+                if d <= 3 and (_po_miss(tk, r), d) < best_d:
+                    best, best_d = j, (_po_miss(tk, r), d)
     return best
 
 
@@ -560,6 +568,11 @@ def check_tokhai(core, rec, tk, tol=TOL_DEFAULT, bkav=None):
         s_tk["amount"] += t["amount"]
         j = _match_exact(t, inv, used)
         name_diff = False
+        if j is not None and _po_miss(t, inv[j]):
+            # Cùng tên nhưng khác PO: dòng cùng PO mà tên gần giống thì đúng là dòng này (báo sai tên), không ghép lệch PO
+            k = _match_fuzzy(t, inv, used)
+            if k is not None and not _po_miss(t, inv[k]):
+                j, name_diff = k, True
         if j is None:
             j = _match_fuzzy(t, inv, used)
             name_diff = j is not None

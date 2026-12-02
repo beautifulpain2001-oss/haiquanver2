@@ -1320,6 +1320,31 @@ class DedicatedDataStore:
                     self.save_catalog()
                 return
 
+    def rename_item_by_code(self, cust_key, code, new_name, old_name=""):
+        """Người dùng sửa TÊN một dòng hàng có mã (bước kiểm tra dòng → Lưu): đổi tên mục cùng mã trong danh mục của khách, để lần tra mặt
+        hàng / đọc PO sau và MỌI máy dùng chung thư mục đều thấy tên mới (trước đây chỉ dòng của lô đó đổi). Chỉ khách đã học (không đụng
+        Shirai/Kodi/Tesa có bảng tên riêng). Trả số mục đã đổi."""
+        sp = lambda t: re.sub(r"\s+", " ", str(t or "")).strip()  # so tên đúng từng chữ (kể cả dấu), chỉ bỏ khoảng trắng thừa
+        code, new_name = str(code or "").strip(), sp(new_name)
+        if not code or not new_name or cust_key in BUILTIN_CUSTOMERS:
+            return 0
+        n = 0
+        for it in self.custom_items.get(cust_key) or []:
+            if str(it.get("code") or "").strip() != code or sp(it.get("name")) == new_name:
+                continue
+            old = it.get("name") or ""
+            if not old_name or sp(old) == sp(old_name) or len([x for x in self.custom_items[cust_key] if str(x.get("code") or "").strip() == code]) == 1:
+                if sp(it.get("ten_hq")) in ("", sp(old)):
+                    it["ten_hq"] = new_name
+                it["name"] = new_name
+                mem = self._mem_kh(cust_key)
+                if old in mem and new_name not in mem:
+                    mem[new_name] = dict(mem[old])
+                n += 1
+        if n:
+            self.save_catalog()
+        return n
+
     def get_item_norm(self, name, customer=""):
         """Định mức đã nhớ (SL/kiện, kg, HS) của mặt hàng `name`: chỉ trong bảng RIÊNG của khách `customer`.
         Không truyền khách (mã cũ) thì đọc bảng chung kiểu cũ."""
@@ -1566,7 +1591,8 @@ class DedicatedDataStore:
             for it in self.custom_items.get(key, []):
                 it["tare"] = bi
         lst = self.custom_items.setdefault(key, [])
-        sua, them = [], []
+        sua, them, doi_ten, all_hits = [], [], [], []
+        ghi_de_ten = bool(cm.get("ghi_de_ten"))  # file chuẩn là Invoice thật: mã đã có thì đổi cả TÊN theo file, mở khóa dòng sửa tay, ghi lại số ở Data tổng
         for code, v in table.items():
             hits = [it for it in lst if str(it.get("code") or "").strip() == code]
             if not hits and v["name"]:
@@ -1578,13 +1604,28 @@ class DedicatedDataStore:
             elif hits:
                 sua.append(code)
             for it in hits:
+                if ghi_de_ten and v["name"] and it.get("name") != v["name"]:
+                    old_name = it["name"]
+                    for m in (self.item_mem, self._mem_kh(key)):
+                        m.pop(old_name, None)
+                    if it.get("ten_hq") in (None, "", old_name):
+                        it["ten_hq"] = v["name"]
+                    it["name"] = v["name"]
+                    doi_ten.append(code)
+                if ghi_de_ten:
+                    it.pop("khoa", None)
+                    if v["price"] and not it.get("price"):
+                        it["price"] = v["price"]
                 for f in ("unit", "div", "kg"):
                     if v[f]:
                         it[f] = v[f]
                 mem = self.item_mem.setdefault(it["name"], {"div": 0, "kg": 0, "hs": it.get("hs") or ""})
                 mem.update({f: v[f] for f in ("div", "kg") if v[f]})
                 self._mem_kh(key)[it["name"]] = dict(mem)
-        return {"ma_sua": len(sua), "ma_them": len(them)}
+                all_hits.append(it)
+        if ghi_de_ten and all_hits:
+            self._dm_sync(key, all_hits)  # số chuẩn thành số 'tay' ở Data tổng (thắng số 10 học sai trước đây)
+        return {"ma_sua": len(sua), "ma_them": len(them), "ma_doi_ten": len(doi_ten)}
 
     # ---- Quản lý kg & kiện theo khách (trang Khách hàng → "Kg & kiện theo khách") ------------------------------------
     # Một bảng duy nhất cho mỗi khách: ĐVT, SL/kiện, kg/chiếc của từng mã + bì mỗi dòng. Đây là nguồn chuẩn: lưu ở đây thì ghi
@@ -2280,11 +2321,13 @@ class DedicatedDataStore:
 
     @staticmethod
     def _khach_match(prof, khach):
-        k = clean_str(khach)
+        # So tên khách theo chữ BỎ DẤU (clean_str xóa hẳn chữ có dấu: "Ngọc Hà" -> "ngch" lọt vào "quangch" của Quang Ích)
+        norm = lambda t: re.sub(r"[^a-z0-9]", "", strip_accents_upper(t).lower())
+        k = norm(khach)
         if not k:
             return False
-        names = {clean_str(prof.get("label")), clean_str(prof.get("key"))}
-        full = clean_str(prof.get("name"))
+        names = {norm(prof.get("label")), norm(prof.get("key"))}
+        full = norm(prof.get("name"))
         return k in names or (len(k) >= 3 and k in full) or (bool(full) and full in k)
 
     def dt_items_for(self, cust_key):
@@ -6216,6 +6259,14 @@ def code_name_style(prof):
     return (prof or {}).get("nameStyle") == "ma_ten" or "QUANG ICH" in strip_accents_upper(str((prof or {}).get("name") or ""))
 
 
+def po_view_always(prof):
+    """Khách luôn mở sẵn khung xem PO bên phải ở bước kiểm tra dòng (Quang Ích; hoặc khách có showPo = True). Khách khác chỉ mở khi có dòng cần soát."""
+    prof = prof or {}
+    if "showPo" in prof:
+        return bool(prof["showPo"])
+    return "QUANG ICH" in strip_accents_upper(str(prof.get("name") or ""))
+
+
 def code_break_style(prof):
     """Khách ghi ô tên hàng (Hóa đơn VAT / PXK Bkav, Invoice) dạng mã hàng của khách, xuống dòng, rồi tên hàng
     (Richsound: '203019986' + xuống dòng + 'Ống giấy phi 43.5 x 39.5 x 290 mm'; hoặc khách có nameStyle = ma_xuong_ten)."""
@@ -8350,8 +8401,14 @@ def merge_learned_items(existing, new):
             added += 1
             continue
         changed = False
+        sp = lambda t: re.sub(r"\s+", " ", str(t or "")).strip()
+        if it.get("code") and sp(hit.get("code")) == sp(it.get("code")) and sp(it.get("name")) and sp(hit.get("name")) != sp(it.get("name")) and not hit.get("khoa"):
+            if sp(hit.get("ten_hq")) in ("", sp(hit.get("name"))):  # tên Invoice thắng tên cũ (ERP/PO), cùng mã: đổi cả tên và tên hải quan đang trùng tên
+                hit["ten_hq"] = sp(it["name"])
+            hit["name"] = sp(it["name"])
+            changed = True
         for k, v in it.items():
-            if v in (None, "", 0):
+            if v in (None, "", 0) or k == "name":
                 continue
             if hit.get(k) in (None, "", 0) or (k in ("div", "kg", "unit") and not hit.get("khoa") and hit.get(k) != v):
                 hit[k] = v
@@ -8374,19 +8431,22 @@ def dinh_muc_ap_invoice(rows, inv):
         if v is None:
             continue
         used.add(k)
-        for f in ("div", "kg", "unit"):
+        for f in ("name", "div", "kg", "unit"):
             new = v.get(f)
             if not new:
                 continue
             old = r.get(f)
-            same = (str(old or "").strip().lower() == str(new).strip().lower()) if f == "unit" else abs(float(old or 0) - float(new)) < 1e-9
+            if f == "name":  # tên theo Invoice (chỉ khi khớp theo MÃ; khớp theo tên thì tên đã giống)
+                same = not str(r.get("code") or "").strip() or re.sub(r"\s+", " ", str(old or "")).strip() == re.sub(r"\s+", " ", str(new)).strip()
+            else:
+                same = (str(old or "").strip().lower() == str(new).strip().lower()) if f == "unit" else abs(float(old or 0) - float(new)) < 1e-9
             if same:
                 continue
             ma = r.get("code") or r.get("name")
             if r.get("khoa"):
                 res["giu"].append((ma, f, old, new))
             else:
-                r[f] = new
+                r[f] = re.sub(r"\s+", " ", str(new)).strip() if f == "name" else new
                 r.setdefault("_doi", set()).add(f)
                 res["doi"].append((ma, f, old, new))
     for k, v in inv.items():
@@ -10920,6 +10980,8 @@ def lot_item_from_values(store, customer, vals, tare_text="1.0", base=None):
     kien = math.ceil(round(qty / div * 1e6) / 1e6) if div > 0 else 0
     net = round_up(qty * kg) if kg > 0 else 0.0
     gross = lot_gross(net, tare_spec)
+    if base is not None and code and re.sub(r"\s+", " ", str(base.get("ten_sp") or "")).strip() != re.sub(r"\s+", " ", name):
+        store.rename_item_by_code(customer, code, name, base.get("ten_sp"))  # sửa tên dòng có mã: danh mục khách (dùng chung mọi máy) nhận tên mới
     # ô mã trống nhưng tên ghi sẵn mã trong ngoặc (tên HQ của Tesa): vẫn nhớ theo mã đó để mục danh mục của mã nhận số vừa sửa
     store.remember_item_norm(name, div, kg, hs, code=code or code_in_name(name), customer=customer)
     if kg > 0 or div > 0:

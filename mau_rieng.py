@@ -320,6 +320,7 @@ def fill_xlsx(data, batch, rows):
     unknown = set()
     for ws in wb.worksheets:
         qty_ranges = []  # (cột, dòng đầu, dòng cuối) của cột {{sl}} sau khi nhân dòng: dùng cho công thức tổng kiện
+        kien_ranges = []  # (cột, dòng đầu, dòng cuối) của cột {{kien}} ghi bằng công thức =ROUNDUP(SL/định mức,0): ô tổng kiện = SUM cột này
         # dòng mẫu của bảng hàng (từ dưới lên để chèn dòng không làm lệch chỉ số)
         item_rows = [r for r in range(ws.max_row, 0, -1) if any(isinstance(c.value, str) and _has_item_token(c.value) for c in ws[r])]
         for r in item_rows:
@@ -356,8 +357,13 @@ def fill_xlsx(data, batch, rows):
                     for c0, c1 in row_merges:
                         ws.merge_cells(start_row=r + k, start_column=c0, end_row=r + k, end_column=c1)
             qty_ranges = [(c, a + extra, b + extra) for c, a, b in qty_ranges]  # bảng hàng bên dưới (đã nhân trước) bị đẩy xuống
+            kien_ranges = [(c, a + extra, b + extra) for c, a, b in kien_ranges]
             qty_ranges += [(get_column_letter(col), r, r + extra) for col, val in tpl
                            if isinstance(val, str) and (_TOKEN.fullmatch(val.strip()) or [None, None])[1] == "sl"]
+            sl_col = next((get_column_letter(col) for col, val in tpl if isinstance(val, str) and (_TOKEN.fullmatch(val.strip()) or [None, None])[1] == "sl"), None)
+            kien_cols = [get_column_letter(col) for col, val in tpl if isinstance(val, str) and (_TOKEN.fullmatch(val.strip()) or [None, None])[1] == "kien"]
+            if sl_col and kien_cols and all(float((rows[k] if rows else {}).get("dm_kien") or 0) > 0 for k in range(max(len(rows), 1))):
+                kien_ranges += [(c, r, r + extra) for c in kien_cols]  # mọi dòng có định mức: cột kiện là công thức
             # cả bảng cùng một số hóa đơn: ô {{so_hd}} dòng đầu ghi số, dòng dưới là công thức theo ô đầu (sửa ô đầu là đổi theo)
             one_hd = len({str(dict(batch, **row).get("so_hd", "")) for row in (rows or [{}])}) == 1
             for k in range(max(len(rows), 1)):
@@ -378,6 +384,8 @@ def fill_xlsx(data, batch, rows):
                             a = f"${get_column_letter(col)}${r}"
                             cell.value = str(v.get("so_hd") or "") if k == 0 else f'=IF({a}="","",{a})'
                             cell.number_format = "@" if k == 0 else "General"
+                        elif m and m.group(1) == "kien" and sl_col and float(v.get("dm_kien") or 0) > 0:
+                            cell.value = f"=ROUNDUP({sl_col}{r + k}/{float(v['dm_kien']):g},0)"  # Số kiện = công thức SL / SL mỗi kiện (làm tròn LÊN), không ghi số tính sẵn
                         elif m and m.group(1) in v and isinstance(v[m.group(1)], (int, float)):
                             cell.value = v[m.group(1)]  # ô chỉ chứa một ô số: ghi số thật để cộng được
                         elif m and m.group(1) in so and not (rows and m.group(1) in rows[k]):
@@ -407,6 +415,9 @@ def fill_xlsx(data, batch, rows):
                     m = _TOKEN.fullmatch(c.value.strip())
                     if _is_formula(c.value) and "sl_kien" in tokens_in(c.value) and not batch.get("sl_kien"):
                         c.value = so.get("tong_kien", 0)  # định mức khác nhau giữa các dòng: ghi số kiện phần mềm tính
+                    elif m and m.group(1) == "tong_kien" and len(kien_ranges) == 1 and not batch.get("__kien_gop__"):
+                        col, a, b = kien_ranges[0]  # cột Số kiện đã là công thức từng dòng: tổng = SUM cột đó
+                        c.value = f"=SUM({col}{a}:{col}{b})"
                     elif m and m.group(1) == "tong_kien" and batch.get("__kien_gop__") and batch.get("sl_kien") and len(qty_ranges) == 1:
                         col, a, b = qty_ranges[0]  # form cũ ghi số: đổi thành công thức tổng SL / SL mỗi kiện
                         c.value = f"=ROUNDUP(SUM({col}{a}:{col}{b})/{batch['sl_kien']},0)"

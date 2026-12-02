@@ -529,3 +529,74 @@ def read_cn_erp_pdf(core, path, catalog, po_pattern="", scale=4, progress=None):
     if progress:
         progress("Đã đọc xong, đang kiểm tra…", 1.0)
     return {"rows": rows, "pages": pages, "check": "; ".join(notes)}
+
+
+# ------------------------------------------------------------------ PO có lớp chữ (Quang Ích, Best...): tìm vị trí dòng theo mã hàng
+def _to_view(x, y, crop, rot):
+    """Điểm (x, y) trong hệ tọa độ PDF (gốc dưới-trái) -> (0..1, 0..1) trên ảnh trang đã xoay như khi xem (gốc trên-trái)."""
+    l, b, r, t = crop
+    nx, ny = (x - l) / max(1e-6, r - l), (y - b) / max(1e-6, t - b)
+    if rot == 90:
+        return ny, nx
+    if rot == 180:
+        return 1 - nx, ny
+    if rot == 270:
+        return 1 - ny, 1 - nx
+    return nx, 1 - ny
+
+
+def text_code_boxes(core, path, codes):
+    """Vị trí các dòng hàng trên PO PDF có lớp chữ, tìm theo mã hàng: {mã: [(trang 0.., khung 4 điểm 0..1), ...]} xếp từ trên xuống.
+    Khung trải hết các chữ cùng hàng với mã (mã, tên, SL, tiền, ngày giao) để tô sáng cả dòng. Không cần OCR, rất nhanh.
+    Mã gặp nhiều lần (cùng mã khác ngày giao) thì có nhiều khung theo thứ tự trên PO. PDF scan (không có chữ) -> {}."""
+    codes = [c for c in dict.fromkeys(str(c or "").strip() for c in codes) if len(c) >= 4]
+    if not codes or core.pdfium is None or not str(path or "").lower().endswith(".pdf"):
+        return {}
+    out = {c: [] for c in codes}
+    doc = core.pdfium.PdfDocument(path)
+    for pi in range(len(doc)):
+        page = doc[pi]
+        tp = page.get_textpage()
+        n = tp.count_chars()
+        if n <= 0:
+            continue
+        try:
+            crop = page.get_cropbox()
+        except Exception:  # noqa: BLE001
+            crop = (0, 0, page.get_width(), page.get_height())
+        rot = int(page.get_rotation() or 0) % 360
+        cb = [tp.get_charbox(i) for i in range(n)]
+        solid = [(l, b, r, t) for (l, b, r, t) in cb if r > l and t > b]
+        for code in codes:
+            s = tp.search(code, match_case=False)
+            while True:
+                hit = s.get_next()
+                if not hit:
+                    break
+                i0, cnt = hit
+                mine = [x for x in cb[i0:i0 + cnt] if x[2] > x[0] and x[3] > x[1]]
+                if not mine:
+                    continue
+                y0, y1 = min(x[1] for x in mine), max(x[3] for x in mine)
+                tol = (y1 - y0) * 0.35
+                row = [x for x in solid if y0 - tol <= (x[1] + x[3]) / 2 <= y1 + tol]
+                l = min(x[0] for x in row) - 3
+                r = max(x[2] for x in row) + 3
+                b, t = min(x[1] for x in row) - 2, max(x[3] for x in row) + 2
+                box = [[round(v, 4) for v in _to_view(px, py, crop, rot)] for px, py in ((l, t), (r, t), (r, b), (l, b))]
+                out[code].append((pi, box, -t))
+    return {c: [(p, bx) for p, bx, _k in sorted(v, key=lambda z: (z[0], z[2]))] for c, v in out.items() if v}
+
+
+def text_item_boxes(core, path, items):
+    """(trang 0.., khung) cho từng dòng `items` theo mã hàng trên PO có lớp chữ; dòng thứ k cùng mã lấy chỗ mã đó xuất hiện lần thứ k.
+    Dòng không có mã hoặc không tìm thấy -> None."""
+    found = text_code_boxes(core, path, [it.get("ma_sp") for it in items])
+    seen, res = {}, []
+    for it in items:
+        code = str(it.get("ma_sp") or "").strip()
+        hits = found.get(code) or []
+        k = seen.get(code, 0)
+        seen[code] = k + 1
+        res.append(hits[k] if k < len(hits) else (hits[-1] if hits else None))
+    return res

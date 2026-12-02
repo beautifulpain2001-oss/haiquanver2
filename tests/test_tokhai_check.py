@@ -271,3 +271,64 @@ def test_learn_declared_name(store):
     # kiểm tra lại với tên đã sửa -> hết SAI TÊN
     _wb, res2 = run(rec, rows)
     assert not [r for r in res2["rows"] if r["status"] == "SAI TÊN"]
+
+
+# ---------------------------------------------------------------- Tesa pallet: mô tả có ',PO:...' và '.Mới 100%'
+# Bộ thật Huy gửi 01/12/2026: invoice_tesa_00000362.xlsx (7 dòng pallet, mỗi dòng 1 PO) và tờ khai nháp ToKhaiHQ7X_362.xls,
+# mô tả tờ khai dạng '39776-90000-00. Pallet ... (được làm bằng gỗ thông ),PO:8600229849.Mới 100%'.
+TESA_TK = FIX / "tokhai_nhap_tesa_362.xls"
+TESA_INV = FIX / "invoice_tesa_00000362.xlsx"
+
+
+def tesa_rec():
+    """Lô Tesa dựng từ file Invoice thật: SL/kiện lấy số chia trong công thức Số kiện (=ROUNDUP(E13/1,0)), không chia ngược."""
+    import math
+    import re
+    import tesa_names
+    ws = openpyxl.load_workbook(TESA_INV).worksheets[0]
+    items = []
+    for r in range(13, ws.max_row + 1):
+        name, po = ws.cell(r, 2).value, ws.cell(r, 3).value
+        if not po:
+            continue
+        code = str(name).split(".")[0].strip()
+        qty, kg, price = float(ws.cell(r, 5).value), float(ws.cell(r, 6).value), float(ws.cell(r, 10).value)
+        div = float(re.search(r"/\s*([\d.]+)", ws.cell(r, 9).value).group(1))
+        net = math.ceil(qty * kg * 100 - 1e-9) / 100
+        hq, hd = tesa_names.TESA_NAMES[code]
+        items.append({"ma_sp": code, "ten_sp": hd, "ten_hq": hq, "po": str(po), "qty": qty, "price": price, "amount": qty * price,
+                      "kg": kg, "div": div, "net": net, "gross": net, "kien": math.ceil(qty / div), "hs": "44152000", "unit": "cái"})
+    return {"customer": "tesa", "docDate": "2026-12-01", "pxkNo": "00000362", "poNumber": items[0]["po"], "items": items}
+
+
+def tesa_tk_rows():
+    pytest.importorskip("xlrd")
+    return tc.rows_from_file(str(TESA_TK), app)
+
+
+def test_tesa_po_colon_desc_cleaned():
+    d = "39776-90000-00. Pallet bằng gỗ Pallet.W.Regional.1200x800mm (được làm bằng gỗ thông ),PO:8600229849.Mới 100%"
+    assert tc.clean_tk_desc(d) == "39776-90000-00. Pallet bằng gỗ Pallet.W.Regional.1200x800mm (được làm bằng gỗ thông )"
+    assert tc.extract_po(d) == "8600229849"
+    assert tc.extract_po("Pallet.W.Regional 1200x800mm") == ""  # 'Pallet' / chữ có 'po' giữa từ không phải PO
+
+
+def test_tesa_pallet_all_lines_match():
+    rec = tesa_rec()
+    assert len(rec["items"]) == 7 and all(it["kien"] == 180 for it in rec["items"])
+    _, res = run(rec, tesa_tk_rows())
+    rows = res["rows"]
+    assert [r["status"] for r in rows] == ["KHỚP"] * 7
+    assert [r["tk"]["po"] for r in rows] == [it["po"] for it in rec["items"]]  # mỗi dòng TK ghép đúng dòng Invoice cùng PO
+    bad = [h["tag"] for h in res["header"] if not h["ok"]]
+    assert bad == ["R61"]  # tờ khai nháp này tự khai 8 dòng nhưng chỉ có 7 dòng hàng
+
+
+def test_tesa_pallet_still_flags_wrong_po_and_name():
+    rec = tesa_rec()
+    rec["items"][0]["po"] = "8600229999"
+    rec["items"][1]["ten_hq"] = rec["items"][1]["ten_hq"].replace("1200x800mm", "1200x900mm")
+    _, res = run(rec, tesa_tk_rows())
+    st = {r["tk"]["tag"]: r for r in res["rows"] if r["tk"]}
+    assert st["TK1-<01>"]["status"] == "LỖI TK" and "PO mô tả=8600229849" in st["TK1-<01>"]["detail"]
+    assert st["TK1-<02>"]["status"] == "SAI TÊN"
