@@ -531,3 +531,6 @@ print(app.parse_generic_po_text(text, prof, store.items_for_customer("<ma_khach>
 - [ ] Giữ app 100% offline; giữ `Tesseract-OCR` cạnh .exe; giữ tessdata_fast 4.1.0 cho cả eng và vie.
 - [ ] Không thay đổi cách đọc Kodi/Tesa nếu không có lý do và test OCR đầy đủ.
 - [ ] Trả lời người dùng bằng tiếng Việt, ngắn gọn, có link trực tiếp.
+
+## Khách CCL (02/12)
+CCL Design Việt Nam (KCN Đại An, Hải Phòng): chỉ có PO scan (VNyymmnnn), không ERP, cờ `pickItems`. 4 mã (Ø76x3, Ø76x5, Ø26.5x2, Ø53x3, dài 1000). Invoice dùng form của khách (kiện = tổng SL/10, cả bì =tịnh+bì, tịnh =SL*kg: đọc từ công thức file mẫu). `parse_few_items_po`: ô SL đọc hỏng thì SL = thành tiền / đơn giá đã học; 'Pes' tính như 'Pcs'. File nạp: ccl/khach_ccl_hoc.json (dựng bằng ccl/make_ccl.py).
