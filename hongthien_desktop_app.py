@@ -9272,7 +9272,7 @@ def parse_few_items_po(text, catalog_items, po_no=""):
             continue
         tail = _FEW_PR.sub(" ", ln)
         nums = [v for v in (_few_num(t) for t in re.findall(r"\d[\d,.]*", tail)) if v]
-        if len(nums) < 2 or not re.search(r"\b(?:PCS|VND|CHIEC|CHIẾC)\b", ln, re.I):
+        if len(nums) < 2 or not re.search(r"\b(?:PCS|PES|VND|CHIEC|CHIẾC)\b", ln, re.I):
             continue
         ctx = " ".join(rows[max(0, i - 2):i + 1])
         amt = max(nums)  # thành tiền là số lớn nhất của dòng
@@ -9296,6 +9296,11 @@ def parse_few_items_po(text, catalog_items, po_no=""):
                 if pair:
                     score, (qty, price) = 1.5, pair
                     note = f"Đơn giá trên PO ({price:,}) khác giá đã học ({p:,}): kiểm tra lại"
+            if not score and p in nums and amt != p and amt % p == 0 and 0 < amt // p < 5_000_000:
+                # đơn giá đã học in đúng trên dòng, thành tiền chia hết cho giá nhưng ô SL đọc hỏng (CCL: '100' đọc ra '10'):
+                # SL = thành tiền / đơn giá
+                score, qty = 2, amt // p
+                note = f"SL đọc trên PO chưa rõ: lấy thành tiền {amt:,} / đơn giá {p:,} = {qty:,} — hãy so với PO"
             if not score and p in nums:
                 cand = [q for q in nums if q != p and 0 < q < 5_000_000 and q * p not in nums]
                 if cand:
@@ -10806,7 +10811,7 @@ def lot_load_po(store, path, customer, tare_text="", existing_items=None, append
                 chk = po_total_check(raw_text, lines)
                 if chk.startswith("✅"):  # tổng PO khớp SL x giá đã học: dòng đọc hỏng đơn giá/thành tiền cũng đã được xác nhận
                     for ln in lines:
-                        if ln.get("read") == "suy_ra" and str(ln.get("read_note") or "").startswith("Đơn giá/thành tiền"):
+                        if ln.get("read") == "suy_ra" and str(ln.get("read_note") or "").startswith(("Đơn giá/thành tiền", "SL đọc trên PO chưa rõ")):
                             ln["read"], ln["read_note"] = "ok", "Lấy giá đã học; tổng tiền khớp dòng Tổng cộng trên PO"
                 res["read_report"] = read_report(lines, chk)
             else:
