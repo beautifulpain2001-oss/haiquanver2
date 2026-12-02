@@ -1,8 +1,8 @@
 """Dựng file học khách CCL (khach_ccl_hoc.json) từ file Invoice mẫu của khách.
 
 Chạy: python make_ccl.py "INV CCL tổng hợp mã 2026 - SL 1000.xlsx" khach_ccl_hoc.json
-- Form Invoice (thay/PKL.xlsx) = chính file Invoice của khách, chỉ thay số liệu bằng ô {{...}}; giữ công thức của khách:
-  cả bì =K+bì, tịnh =SL*kg, thành tiền =giá*SL, tổng kiện =tổng SL/10 (đọc từ công thức C22 '=I21/10').
+- CCL dùng Invoice MẪU CHUNG của app (không đóng gói form riêng); chỉ đọc kg/bì/SL-kiện từ công thức file mẫu.
+- Tên hàng: "Ống giấy phi <phi> x <dày> x <dài>mm"; mã hàng = quy cách (76x3x1000), không ghi mã T023/T482 của PO.
 - Danh mục 4 mã: kg/chiếc, bì, SL/kiện đọc từ CÔNG THỨC của file (=I17*0.625, =K17+1, =I21/10), không chia ngược.
 """
 import base64, io, json, re, sys
@@ -29,8 +29,8 @@ for r in range(first, total_row):
     kg = float(re.fullmatch(r"=I\d+\*([\d.]+)", ws.cell(r, 11).value).group(1))
     bi = float(re.fullmatch(r"=K\d+\+([\d.]+)", ws.cell(r, 10).value).group(1))
     spec = (fmt(phi), fmt(day), fmt(dai))
-    items.append({"code": CODES.get(spec, "x".join(spec)), "name": f"Ống lõi giấy {spec[0]} x {spec[1]} x {spec[2]}mm",
-                  "ten_hq": f"Ống lõi giấy {spec[0]} x {spec[1]} x {spec[2]}mm", "unit": "chiếc",
+    items.append({"code": "x".join(spec), "name": f"Ống giấy phi {spec[0]} x {spec[1]} x {spec[2]}mm",
+                  "ten_hq": f"Ống giấy phi {spec[0]} x {spec[1]} x {spec[2]}mm", "unit": "chiếc",
                   "price": ws.cell(r, 12).value, "div": div, "kg": kg, "hs": "48229090", "tare": bi})
 
 # ---- form Invoice: một dòng hàng mẫu (dòng 17), bỏ các dòng hàng còn lại
@@ -93,7 +93,7 @@ profile = {
              "(IDChungTu 'ccl dd.mm', thuế 0%, ĐVT chiếc, không ghi UDD_PO). Không dùng ERP. Thanh toán 60 ngày từ hóa đơn."),
 }
 data = {"version": "hongthien-hoc-v1",
-        "khach_moi": {"key": "ccl", "profile": profile, "items": items, "mau": {"thay/PKL.xlsx": base64.b64encode(buf.getvalue()).decode("ascii")}},
+        "khach_moi": {"key": "ccl", "profile": profile, "items": items, "mau": {}},
         "item_mem": {it["name"]: {"div": it["div"], "kg": it["kg"], "hs": it["hs"]} for it in items}}
 with open(out, "w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
