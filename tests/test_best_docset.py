@@ -463,3 +463,20 @@ def test_old_form_with_fixed_45_days_uses_lot_pay_days():
     data, _ = mau_rieng.fill_xlsx(buf.getvalue(), {"so_ngay_no": "60"}, [{"ten": "A"}, {"ten": "B"}])
     out = openpyxl.load_workbook(io.BytesIO(data)).active
     assert (out["L9"].value, out["L10"].value) == ("=C9+60", "=C10+60")
+
+
+def test_best_kien_always_qty_div_20_even_if_item_norm_differs(store, best_customer):
+    """Huy 30/11: Invoice Best số kiện = SL / 20, không theo định mức (div) từng mã như trước."""
+    rec = make_rec(store, best_customer)
+    for i, it in enumerate(rec["items"]):
+        it["div"] = (53, 25, 0)[i % 3]
+    assert app.best_kien_div(rec) == 20
+    assert app.lot_totals(rec)["kien"] == 95  # 1.900 / 20
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    app.build_full_bundle(wb, rec, "29.10")
+    inv = cells(wb["Invoice_29.10"])
+    assert [v for v in inv if isinstance(v, str) and v.startswith("=ROUNDUP(")] == ["=ROUNDUP(I16/20,0)"]
+    pk = cells(wb["DongGoi_29.10"])
+    assert [v for v in pk if isinstance(v, str) and v.startswith("=ROUNDUP(")] == ["=ROUNDUP(D17/20,0)"]
+    assert app.kien_formula(rec["items"], "I", 13, "I16", 20) == "=ROUNDUP(I16/20,0)"

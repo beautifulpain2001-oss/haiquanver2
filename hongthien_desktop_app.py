@@ -7262,6 +7262,20 @@ def is_best_docset(prof_or_rec):
     return (prof or {}).get("docSet") == "best"
 
 
+def best_kien_div(prof_or_rec):
+    """Best: số kiện = SL / 20 cố định (Huy 30/11), không theo định mức từng mã. Khách khác: None."""
+    if not is_best_docset(prof_or_rec):
+        return None
+    prof = prof_or_rec
+    if isinstance(prof_or_rec, dict) and "customer" in prof_or_rec and "items" in prof_or_rec:
+        prof = PROFILES.get(prof_or_rec["customer"], {})
+    try:
+        d = float((prof or {}).get("defaultDiv") or 0)
+    except (TypeError, ValueError):
+        d = 0
+    return d if d > 0 else float(BEST_DOCSET_DEFAULTS["defaultDiv"])
+
+
 def short_place(addr):
     """'..., Xã Cẩm Giàng, Thành phố Hải Phòng, Việt Nam.' -> 'Cẩm Giàng - Hải Phòng'."""
     a = re.search(r"(?:Xã|Phường|Thị trấn|Huyện|Quận)\s+([^,.]+)", addr or "", re.I)
@@ -7306,9 +7320,8 @@ def lot_totals(rec):
     items = rec.get("items", [])
     qty = sum(float(x.get("qty") or 0) for x in items)
     if is_best_docset(rec):
-        # Mẫu Best: Tổng kiện = tổng số ống / SL mỗi kiện (không làm tròn từng dòng)
-        frac = sum(float(x.get("qty") or 0) / float(x["div"]) for x in items if float(x.get("div") or 0) > 0)
-        kien = math.ceil(round(frac, 6))
+        # Mẫu Best: Tổng kiện = tổng số ống / 20 (cố định, không theo định mức từng mã; làm tròn LÊN cả lô)
+        kien = math.ceil(round(qty / best_kien_div(rec), 6))
     else:
         kien = sum(float(x.get("kien") or 0) for x in items)
     return {
@@ -7320,9 +7333,13 @@ def lot_totals(rec):
     }
 
 
-def kien_formula(items, col, first_row, total_cell=None):
+def kien_formula(items, col, first_row, total_cell=None, div=None):
     """Công thức tổng kiện kiểu Best (tổng SL / SL mỗi kiện, làm tròn LÊN cả lô, không làm tròn từng dòng).
-    Cùng một định mức: =ROUNDUP(<ô tổng SL>/20,0); định mức khác nhau: =ROUNDUP(I17/20+I18/25,0)."""
+    `div` (Best: 20 cố định) -> =ROUNDUP(<ô tổng SL>/20,0) bất kể định mức từng mã.
+    Không có `div`: cùng một định mức =ROUNDUP(<ô tổng SL>/20,0); định mức khác nhau =ROUNDUP(I17/20+I18/25,0)."""
+    if div and items:
+        ref = total_cell or (f"SUM({col}{first_row}:{col}{first_row + len(items) - 1})")
+        return f"=ROUNDUP({ref}/{float(div):g},0)"
     divs = [float(it.get("div") or 0) for it in items]
     if not items or any(d <= 0 for d in divs):
         return None
@@ -7530,7 +7547,7 @@ def build_pkl_best_sheet(wb, rec, sheet_name="Invoice"):
     _box(ws, hr, 1, tr, 13)
     sr = tr + 1
     put(f"B{sr}", None, "Tổng: ", 12, True)
-    c = put(f"C{sr}", None, kien_formula(items, "I", hr + 1, f"I{tr}") or t["kien"], 12, True, "center")
+    c = put(f"C{sr}", None, kien_formula(items, "I", hr + 1, f"I{tr}", best_kien_div(rec)) or t["kien"], 12, True, "center")
     c.number_format = "#,##0"
     put(f"D{sr}", None, "kiện", 12, True)
     put(f"F{sr}", None, "", 12)
@@ -7620,7 +7637,7 @@ def build_packing_best_sheet(wb, rec, sheet_name="DongGoi"):
         c.number_format = fmt
     _box(ws, hr, 1, tr, 6)
     put(f"A{tr + 2}", None, "Tổng", 12)
-    c = put(f"B{tr + 2}", None, kien_formula(items, "D", hr + 1, f"D{tr}") or lot_totals(rec)["kien"], 12, True, "right")
+    c = put(f"B{tr + 2}", None, kien_formula(items, "D", hr + 1, f"D{tr}", best_kien_div(rec)) or lot_totals(rec)["kien"], 12, True, "right")
     c.number_format = "#,##0"
     put(f"C{tr + 2}", None, "kiện", 12)
     c = put(f"D{tr + 3}", None, "Signed by: ", 12, True)
@@ -10068,7 +10085,7 @@ def lot_export_form_file(rec, path, out_base, work_dir):
         data = f.read()
     prof = PROFILES.get(rec["customer"], {})
     consts = {"name": HT_NAME, "addr": ADDR_HT, "mst": MST_HT, "date": _iso_to_date, "words": num_to_vn_words,
-              "kien": lot_totals(rec)["kien"], "kien_gop": is_best_docset(prof)}
+              "kien": lot_totals(rec)["kien"], "kien_gop": is_best_docset(prof), "sl_kien": best_kien_div(prof)}
     ext = os.path.splitext(path)[1]
     batch, rows = mau_rieng.batch_values(rec, prof, consts), mau_rieng.item_values(rec, prof.get("qcItems"))
     if os.path.basename(path) in (prof.get("riengMoiMa") or []) and ext.lower() in (".xlsx", ".xlsm"):
