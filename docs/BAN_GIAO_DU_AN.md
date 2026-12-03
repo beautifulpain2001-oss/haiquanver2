@@ -534,3 +534,5 @@ print(app.parse_generic_po_text(text, prof, store.items_for_customer("<ma_khach>
 
 ## Khách CCL (02/12)
 CCL Design Việt Nam (KCN Đại An, Hải Phòng): chỉ có PO scan (VNyymmnnn), không ERP, cờ `pickItems`. 4 mã (Ø76x3, Ø76x5, Ø26.5x2, Ø53x3, dài 1000). Invoice dùng MẪU CHUNG của app (không form riêng của CCL); tên hàng 'Ống giấy phi 76 x 3 x 1000mm', mã hàng = quy cách (không ghi T023/T482); kg, bì, SL/kiện (10) đọc từ công thức file mẫu. `parse_few_items_po`: ô SL đọc hỏng thì SL = thành tiền / đơn giá đã học; 'Pes' tính như 'Pcs'. File nạp: ccl/khach_ccl_hoc.json (dựng bằng ccl/make_ccl.py).
+
+- 03/12 CCL: Invoice quay lại form của khách (thay/PKL.xlsx trong file học) theo mẫu mới; mỗi PO của lô một dòng 'Số ĐĐH + Ngày' (ô {{so_po_dong}}/{{ngay_po_dong}} trong mau_rieng.py, 1 PO ra 1 dòng, 2 PO ra 2 dòng, ngày riêng từng PO); tên hàng 'Ống giấy phi' + quy cách 76 x 5 x 1000; kiện =tổng SL/10 theo công thức mẫu. Dựng lại bằng tools/make_ccl.py.
