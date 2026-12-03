@@ -25,6 +25,8 @@ TOKENS = [
     ("ngay_so", "Ngày chứng từ dạng ngày của Excel (ô chỉ chứa ô này)"), ("d", "Ngày (không có số 0 đầu)"), ("m", "Tháng (không có số 0 đầu)"), ("ngay_ngan", "Ngày chứng từ d/m/yyyy"),
     ("han_tt", "Hạn thanh toán dd/mm/yyyy (ngày chứng từ + số ngày nợ)"), ("so_ngay_no", "Số ngày nợ (thanh toán sau)"),
     ("sl_kien", "Số lượng mỗi kiện (định mức chung của lô, dùng trong công thức tổng kiện)"),
+    ("so_po_dong", "Số PO của một dòng 'Số ĐĐH' (dòng chứa ô này được nhân lên cho mỗi PO của lô: 1 PO ra 1 dòng, 2 PO ra 2 dòng)"),
+    ("ngay_po_dong", "Ngày PO của dòng 'Số ĐĐH' đó (dd/mm/yyyy; đi cùng {{so_po_dong}})"),
     ("po_dd", "Ngày của ngày PO (2 số)"), ("po_mm", "Tháng của ngày PO (2 số)"), ("po_yyyy", "Năm của ngày PO"), ("tong_tri_gia_phay", "Tổng trị giá dạng 22,534,720"),
 ]
 ITEM_TOKENS = [
@@ -38,6 +40,7 @@ ITEM_TOKENS = [
     ("thanh_tien_phay", "Thành tiền dạng 33,950,910.0 (phẩy ngăn nghìn, như bảng kê Phụ lục X Richsound)"),
 ]
 _ITEM_KEYS = {k for k, _ in ITEM_TOKENS}
+_PO_ROW_KEYS = {"so_po_dong", "ngay_po_dong"}
 _TOKEN = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
 
 
@@ -59,6 +62,20 @@ def _po_dates(rec):
     return " + ".join(got) if any(got) else ""
 
 
+def po_rows(rec):
+    """[{so_po_dong, ngay_po_dong}] mỗi PO của lô một dòng, theo thứ tự PO trên các dòng hàng (lô 1 PO thì 1 dòng, 2 PO thì 2 dòng).
+    Ngày của từng PO lấy ở `poDates`; lô một PO không có `poDates` thì dùng ngày PO của lô."""
+    dates, pos = rec.get("poDates") or {}, []
+    for it in rec.get("items") or []:
+        p = str(it.get("po") or "").strip()
+        if p and p not in pos:
+            pos.append(p)
+    if not pos and str(rec.get("poNumber") or "").strip():
+        pos = [str(rec["poNumber"]).strip()]
+    single = len(pos) == 1
+    return [{"so_po_dong": p, "ngay_po_dong": str(dates.get(p) or (rec.get("poDate") or "" if single else ""))} for p in pos] or [{"so_po_dong": "", "ngay_po_dong": ""}]
+
+
 def batch_values(rec, prof, consts):
     """Giá trị các ô chung của lô. `consts`: {name, addr, mst, dmy, words} từ phần mềm (tên bên bán, hàm đổi ngày, đọc số thành chữ)."""
     items = rec.get("items") or []
@@ -78,6 +95,7 @@ def batch_values(rec, prof, consts):
     pm = re.match(r"\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", str(rec.get("poDate") or ""))
     po_parts = (pm.group(1).zfill(2), pm.group(2).zfill(2), pm.group(3)) if pm else (d.strftime("%d"), d.strftime("%m"), d.strftime("%Y"))
     return {
+        "__po_rows__": po_rows(rec),
         "po_dd": po_parts[0], "po_mm": po_parts[1], "po_yyyy": po_parts[2],
         "khach_ten": prof.get("name", ""), "khach_dia_chi": prof.get("addr", ""), "khach_mst": prof.get("mst", ""),
         "ben_ban_ten": consts["name"], "ben_ban_dia_chi": consts["addr"].rstrip("."), "ben_ban_mst": consts["mst"],
@@ -310,6 +328,51 @@ def _shift_print_rows(ws, r, extra):
 _OLD_PAY = re.compile(r"(=\$?[A-Z]{1,2}\$?\d+)\+45")  # ngày + 45: số ngày nợ đánh dấu khi đổi chứng từ dựng sẵn thành form
 
 
+def _expand_po_rows(ws, pos, unknown):
+    """Dòng có {{so_po_dong}} / {{ngay_po_dong}} được nhân lên cho mỗi PO của lô: PO đầu ghi vào dòng mẫu, PO sau chèn thêm dòng ngay dưới
+    (chép định dạng, ô gộp, chiều cao; công thức và ô gộp bên dưới dời theo)."""
+    from openpyxl.utils import get_column_letter
+    rows = [r for r in range(ws.max_row, 0, -1) if any(isinstance(c.value, str) and tokens_in(c.value) & _PO_ROW_KEYS for c in ws[r])]
+    for r in rows:
+        extra = max(len(pos), 1) - 1
+        tpl = [(c.column, c.value) for c in ws[r]]
+        row_merges = [(m.min_col, m.max_col) for m in ws.merged_cells.ranges if m.min_row == m.max_row == r]
+        hidden = ws.row_dimensions[r].hidden
+        if extra > 0:
+            for row in ws.iter_rows():
+                for c in row:
+                    if c.row != r and _is_formula(c.value):
+                        c.value = shift_formula_rows(c.value, r, extra)
+            merged = [(m.min_row + (extra if m.min_row > r else 0), m.min_col, m.max_row + extra, m.max_col)
+                      for m in list(ws.merged_cells.ranges) if m.max_row > r and not (m.min_row == m.max_row == r)]
+            for m in list(ws.merged_cells.ranges):
+                if m.max_row > r and not (m.min_row == m.max_row == r):
+                    ws.unmerge_cells(str(m))
+            dims = {k: (d.height, d.hidden) for k, d in list(ws.row_dimensions.items()) if k > r}
+            for k in dims:
+                del ws.row_dimensions[k]
+            ws.insert_rows(r + 1, extra)
+            for k, (h, hid) in dims.items():
+                if h:
+                    ws.row_dimensions[k + extra].height = h
+                if hid:
+                    ws.row_dimensions[k + extra].hidden = True
+            for mr0, mc0, mr1, mc1 in merged:
+                ws.merge_cells(start_row=mr0, start_column=mc0, end_row=mr1, end_column=mc1)
+            _shift_print_rows(ws, r, extra)
+            for k in range(1, extra + 1):
+                _copy_row_style(ws, r, r + k)
+                for c0, c1 in row_merges:
+                    ws.merge_cells(start_row=r + k, start_column=c0, end_row=r + k, end_column=c1)
+        for k in range(max(len(pos), 1)):
+            ws.row_dimensions[r + k].hidden = False  # dòng mẫu có thể đang ẩn (mẫu chưa dùng hết dòng PO)
+            v = pos[k] if k < len(pos) else {}
+            for col, val in tpl:
+                if isinstance(val, str) and "{{" in val:
+                    ws.cell(row=r + k, column=col).value = _sub(val, v, unknown)
+                # chữ cố định khác trên dòng mẫu (VD tên công ty cùng dòng PO đầu) không chép xuống các dòng PO sau
+
+
 def fill_xlsx(data, batch, rows):
     """Điền ô thay thế vào file Excel (bytes). Dòng có ô theo dòng hàng được nhân lên cho mỗi mặt hàng (chép cả công thức, ô gộp,
     chữ cố định của dòng mẫu; công thức tổng bên dưới tự kéo dài theo số dòng). Trả (bytes mới, [ô lạ])."""
@@ -319,6 +382,7 @@ def fill_xlsx(data, batch, rows):
     wb = openpyxl.load_workbook(io.BytesIO(data))
     unknown = set()
     for ws in wb.worksheets:
+        _expand_po_rows(ws, batch.get("__po_rows__") or [{}], unknown)  # dòng 'Số ĐĐH': mỗi PO một dòng (làm trước, các dòng bên dưới dời xuống)
         qty_ranges = []  # (cột, dòng đầu, dòng cuối) của cột {{sl}} sau khi nhân dòng: dùng cho công thức tổng kiện
         kien_ranges = []  # (cột, dòng đầu, dòng cuối) của cột {{kien}} ghi bằng công thức =ROUNDUP(SL/định mức,0): ô tổng kiện = SUM cột này
         # dòng mẫu của bảng hàng (từ dưới lên để chèn dòng không làm lệch chỉ số)
