@@ -180,6 +180,8 @@ QComboBox::drop-down, QDateEdit::drop-down {{ border: none; width: 26px; }}
 QComboBox QAbstractItemView {{ background: {t['surface_solid']}; border: 1px solid {t['line']}; selection-background-color: {t['sel_bg']}; selection-color: {t['sel_fg']}; outline: 0; }}
 QTableWidget QLineEdit, QTableWidget QComboBox {{ border-radius: 6px; padding: 2px 6px; min-height: 22px; border: 1px solid {t['accent']}; background: {t['surface_solid']}; }}
 QLineEdit[warn="true"] {{ border: 2px solid {t['warn']}; background: {t['warn_soft']}; }}
+QLabel[warn="true"] {{ color: {t['warn']}; font-weight: 600; }}
+QPushButton[warn="true"], QPushButton#sec[warn="true"] {{ border: 2px solid {t['warn']}; color: {t['warn']}; }}
 QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border: {t['in_focus']}; }}
 QCheckBox {{ spacing: 8px; background: transparent; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 6px; background: {t['in_bg']}; border: {t['in_border']}; }}
