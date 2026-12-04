@@ -35,6 +35,7 @@ class Lot:
         self.tk_paste = ""  # bước ⑤: tờ khai dán từ clipboard (chưa lưu thành file)
         self.tk_tol = 0.0  # không cho phép sai số
         self.tk_result = None  # kết quả lần kiểm tra gần nhất (tokhai_check.run_check)
+        self._field_docs = (None, {})  # (khóa, {ô bước ④: [chứng từ dùng ô đó]}): tính một lần cho mỗi khách / bộ chứng từ
         self.form = {"doc_date": datetime.date.today().strftime("%Y-%m-%d"), "po": "", "po_date": "", "pxk": "", "hd": "", "tk": "", "tk_nhap": ""}
         if customer:
             self.apply_defaults()
@@ -515,6 +516,34 @@ class Lot:
     def totals(self):
         return self.core.lot_totals(self.record())
 
+    def field_docs(self):
+        """{ô bước ④: [tên chứng từ có in số của ô đó]} theo đúng bộ chứng từ và mẫu của khách đang làm."""
+        if not self.customer or not self.items:
+            return {}
+        modes = list(self.core.lot_bundle_modes({"customer": self.customer, "items": self.items}))
+        # chứng từ có nút xuất riêng ở bước ④ dù không nằm trong trọn bộ (ĐNTT, biên bản bàn giao, Phụ lục X của 3 khách gốc)
+        modes += [m for m in ("DNTT", "BBGH", "PLX") if m not in modes and (m != "PLX" or self.customer in self.core.BUILTIN_CUSTOMERS)]
+        key = (self.customer, tuple(modes), self.skip_h)
+        if self._field_docs[0] != key:
+            try:
+                docs = self.core.lot_field_docs(self.store, self.record(), self.skip_h, modes)
+            except Exception:  # noqa: BLE001 - chỉ là gợi ý tô màu, không để chặn bước ④
+                docs = {}
+            self._field_docs = (key, docs)
+        return self._field_docs[1]
+
+    def missing_fields(self):
+        """{ô bước ④ còn trống mà chứng từ cần: (tên ô, [chứng từ sẽ thiếu số])}."""
+        docs, prof, out = self.field_docs(), self.profile, {}
+        for key, _rk, label, _s in self.core.LOT_INFO_FIELDS:
+            need = docs.get(key) or []
+            if not need or str(self.form.get(key, "")).strip() or self.core.lot_field_fallback(prof, key):
+                continue
+            if key == "po_date" and self.po_dates and all(str(v or "").strip() for v in self.po_dates.values()):
+                continue  # nhiều PO: ngày từng PO đã có
+            out[key] = (label, need)
+        return out
+
     def validate(self):
         """(lỗi chặn xuất, cảnh báo cho phép xuất), mỗi mục là một câu tiếng Việt."""
         errors, warns = [], []
@@ -536,6 +565,9 @@ class Lot:
             warns.append("Chưa nhập số PO.")
         if not str(self.form.get("pxk", "")).strip():
             warns.append("Chưa nhập số PXK (file Invoice sẽ dùng số tạm).")
+        for key, (label, need) in self.missing_fields().items():
+            if key not in ("po", "pxk", "tk_nhap"):  # ba ô này đã có câu nhắc riêng ở trên/dưới
+                warns.append(f"Chưa nhập {label[0].lower() + label[1:]}: {', '.join(need)} sẽ thiếu số này (chứng từ không hoàn chỉnh).")
         if self.core.is_arizon(self.profile) and not str(self.form.get("tk_nhap", "")).strip():
             warns.append("Chưa nhập số tờ khai nhập khẩu của khách: Mẫu số 22 sẽ để dấu chấm ở chỗ đó để điền tay.")
         warns += [w for w in self.core.check_lot(self.record()) if w not in warns]

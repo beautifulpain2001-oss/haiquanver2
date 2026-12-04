@@ -880,3 +880,23 @@ def test_kodi_total_mismatch_shows_warning_in_read_text(win, tmp_path, monkeypat
     monkeypatch.setattr(core, "extract_text_from_pdf_or_image_offline", lambda *a, **k: KODI_PO_TEXT.replace("76.350.000", "70.000.000"))
     load_kodi_po(win, tmp_path)
     assert "⚠" in win.lot.lot.read_text
+
+
+def test_info_step_colors_empty_numbers_that_documents_need(win, seed):
+    win.lot.step1.cards["kodi"].click()
+    lot = win.lot.lot
+    lot.items = [dict(x) for x in seed["kodi"]["items"]]
+    win.lot.go(3)
+    info, export = win.lot.step4, win.lot.step5
+    lot.form["hd"] = ""
+    info.mark_missing()
+    e = info.edits["hd"]
+    assert e.property("warn") is True and "Đề nghị thanh toán" in e.toolTip()
+    lb = e.parentWidget().layout().labelForField(e)
+    assert lb.property("warn") is True
+    export.refresh()
+    assert export.btns["DNTT"].property("warn") is True and "hóa đơn" in export.btns["DNTT"].toolTip()
+    e.setText("0000456")
+    info.on_edit("hd", "0000456")
+    assert e.property("warn") is False and lb.property("warn") is False
+    assert export.btns["DNTT"].property("warn") is False

@@ -1153,6 +1153,7 @@ class ItemsStep(QWidget):
 # --------------------------------------------------------------------------- ③ thông tin chuyến hàng
 class InfoStep(QWidget):
     changed = Signal()
+    FIELD_KEYS = ("po", "po_date", "pxk", "hd", "tk", "tk_nhap", "xe", "driver", "ldd")  # ô số mà chứng từ có thể cần (core.LOT_INFO_FIELDS)
 
     def __init__(self, lot: Lot):
         super().__init__()
@@ -1196,6 +1197,8 @@ class InfoStep(QWidget):
         if self.lot.match_vehicle(key):
             other = "xe" if key == "driver" else "driver"
             self.edits[other].setText(str(self.lot.form.get(other, "")))
+            self.mark_missing()
+            self.changed.emit()
 
     def on_edit(self, key, text):
         if key == "pxk":
@@ -1211,17 +1214,38 @@ class InfoStep(QWidget):
         self.changed.emit()
 
     def mark_missing(self):
-        """Ô số PXK / hóa đơn còn trống: viền cam và gợi ý ngay tại ô (không đợi tới lúc xuất mới báo)."""
-        need = {"pxk": "Chưa có số PXK: Invoice sẽ dùng số tạm", "hd": "Chưa có số hóa đơn VAT"}
-        for k, hint in need.items():
-            e = self.edits[k]
-            empty = not str(self.lot.form.get(k, "")).strip() and (k == "pxk" or self.lot.is_best)
-            e.setProperty("warn", bool(empty))
-            e.setPlaceholderText(hint if empty else "")
-            if k == "pxk":
-                e.setToolTip("Tự điền = số phiếu xuất kho lớn nhất đã có + 1. Sửa lại nếu khác." if self.lot.pxk_auto else "")
-            e.style().unpolish(e)
-            e.style().polish(e)
+        """Ô số mà chứng từ của khách cần (PXK, hóa đơn, tờ khai, PO...) còn trống: viền cam, nhãn cam và gợi ý ngay tại ô
+        chứng từ nào sẽ thiếu số (không đợi tới lúc xuất mới báo). Không chặn xuất."""
+        docs, missing = self.lot.field_docs(), self.lot.missing_fields()
+        for k, e in self.edits.items():
+            if k not in self.FIELD_KEYS:
+                continue
+            need = docs.get(k) or []
+            empty = not str(self.lot.form.get(k, "")).strip()
+            warn = k in missing or (empty and (k == "pxk" or (k == "hd" and self.lot.is_best)))
+            if k == "pxk" and empty:
+                hint = "Chưa có số PXK: Invoice sẽ dùng số tạm"
+            elif k == "hd" and warn and not need:
+                hint = "Chưa có số hóa đơn VAT"
+            else:
+                hint = ("⚠ Cần cho " + ", ".join(need)) if warn else ""
+            tip = ("Chứng từ in số này: " + ", ".join(need)) if need else ("Không chứng từ nào của khách này in số này." if docs else "")
+            if k == "pxk" and self.lot.pxk_auto:
+                tip = "Tự điền = số phiếu xuất kho lớn nhất đã có + 1. Sửa lại nếu khác." + ("\n" + tip if tip else "")
+            if warn and need:
+                tip = "⚠ Còn trống: " + ", ".join(need) + " tạo ra sẽ không hoàn chỉnh.\n" + tip
+            e.setProperty("warn", bool(warn))
+            e.setPlaceholderText(hint)
+            e.setToolTip(tip)
+            lb = e.parentWidget().layout().labelForField(e)
+            for w in (e, lb):
+                if w is None:
+                    continue
+                if w is lb:
+                    w.setProperty("warn", bool(warn))
+                    w.setToolTip(tip)
+                w.style().unpolish(w)
+                w.style().polish(w)
 
     def refresh(self):
         self.lot.fill_vehicle_defaults()
@@ -1349,6 +1373,7 @@ class ExportStep(QWidget):
             for m, b in self.btns.items():
                 b.setVisible(m in modes)
         self.refresh_rieng()
+        self.mark_incomplete()
         self.rieng_box.setEnabled(ok)
         self.save_btn.setEnabled(ok)
         self.open_btn.setEnabled(ok)
@@ -1356,6 +1381,23 @@ class ExportStep(QWidget):
         self.done.setText(_lines_html(self.done_lines))
         if not keep_msg:
             self.msg.setText("Hồ sơ đã được lưu." if self.lot.saved else "")
+
+    def mark_incomplete(self):
+        """Nút xuất của chứng từ còn thiếu số (ô ở bên trái còn trống): viền cam, di chuột thấy thiếu ô nào. Vẫn xuất được."""
+        lack = {}
+        for label, need in self.lot.missing_fields().values():
+            for doc in need:
+                lack.setdefault(doc, []).append(label)
+        for mode, b in list(self.btns.items()) + list(self.rieng_btns.items()):
+            miss = lack.get(self.lot.core.lot_mode_label(mode)) or []
+            b.setProperty("warn", bool(miss))
+            b.setToolTip(("⚠ Còn thiếu: " + ", ".join(miss) + ". Xuất vẫn được nhưng chứng từ chưa hoàn chỉnh.") if miss else "")
+            b.style().unpolish(b)
+            b.style().polish(b)
+        tip = "Mỗi chứng từ một file Excel riêng, cùng thư mục hồ sơ"
+        if lack:
+            tip += "\n⚠ Chưa hoàn chỉnh: " + "; ".join(f"{d} thiếu {', '.join(v)}" for d, v in lack.items())
+        self.big.setToolTip(tip)
 
     def refresh_rieng(self):
         """Nút xuất cho từng mẫu riêng (Word/Excel) mà khách đã nhập; dựng lại mỗi khi đổi khách."""
