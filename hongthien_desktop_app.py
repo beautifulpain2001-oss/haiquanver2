@@ -10061,8 +10061,8 @@ def lot_export_custom_form(store, rec, fname, work_dir, s_key):
     return lot_export_form_file(rec, path, f"{os.path.splitext(fname)[0]}_{cust}_{s_key}", work_dir)
 
 
-def lot_export_form_file(rec, path, out_base, work_dir):
-    """Điền số liệu lô `rec` vào file form Word/Excel `path` (ô {{...}}) và ghi ra work_dir/<out_base>.<đuôi file form>."""
+def _form_fill_bytes(rec, path):
+    """Điền số liệu lô vào file form Word/Excel `path` (ô {{...}}), chưa ghi file. Trả (bytes, các ô không nhận ra)."""
     import mau_rieng
     with open(path, "rb") as f:
         data = f.read()
@@ -10072,9 +10072,14 @@ def lot_export_form_file(rec, path, out_base, work_dir):
     ext = os.path.splitext(path)[1]
     batch, rows = mau_rieng.batch_values(rec, prof, consts), mau_rieng.item_values(rec, prof.get("qcItems"))
     if os.path.basename(path) in (prof.get("riengMoiMa") or []) and ext.lower() in (".xlsx", ".xlsm"):
-        out, unknown = mau_rieng.fill_xlsx_per_item(data, batch, rows)  # mỗi mã hàng một phiếu (một sheet), VD phiếu kiểm tra chất lượng TSCO
-    else:
-        out, unknown = mau_rieng.fill(ext, data, batch, rows)
+        return mau_rieng.fill_xlsx_per_item(data, batch, rows)  # mỗi mã hàng một phiếu (một sheet), VD phiếu kiểm tra chất lượng TSCO
+    return mau_rieng.fill(ext, data, batch, rows)
+
+
+def lot_export_form_file(rec, path, out_base, work_dir):
+    """Điền số liệu lô `rec` vào file form Word/Excel `path` (ô {{...}}) và ghi ra work_dir/<out_base>.<đuôi file form>."""
+    out, unknown = _form_fill_bytes(rec, path)
+    ext = os.path.splitext(path)[1]
     if ext.lower() in (".xlsx", ".xlsm"):
         out = _xlsx_print_ready_bytes(out)
     out_name = out_base + ext
@@ -10287,6 +10292,90 @@ def lot_export_each(store, rec, skip_h=False):
         store.write_lot_card(rec, os.path.dirname(files[-1]["path"]))
         store.latest_set_save(rec, [(f["mode"], f["path"]) for f in files])
     return {"files": files, "problems": check_lot(rec) + extra}
+
+
+# ---- Ô SỐ Ở BƯỚC ④ MÀ CHỨNG TỪ CẦN: tô màu ô còn trống để biết chứng từ tạo ra sẽ thiếu số ----------------------------------------
+# (khóa ô nhập ở bước ④, khóa trong hồ sơ, tên ô, giá trị đánh dấu). Giá trị đánh dấu không trùng số thật thường gặp.
+LOT_INFO_FIELDS = (
+    ("po", "poNumber", "Số PO", "POQZ73161"),
+    ("po_date", "poDate", "Ngày PO", "17/09/2093"),
+    ("pxk", "pxkNo", "Số PXK", "7310942"),
+    ("hd", "hdNo", "Số hóa đơn VAT", "7320943"),
+    ("tk", "tkNo", "Số tờ khai hải quan", "7330944"),
+    ("tk_nhap", "tkNhap", "Số tờ khai nhập khẩu của khách", "7340945"),
+    ("xe", "xeNo", "Biển số xe", "XEQZ73505"),
+    ("driver", "driver", "Họ tên lái xe", "TAIXEQZ7360"),
+    ("ldd", "lddSeq", "Số lệnh điều động", "73707"),
+)
+
+
+def _doc_plain_text(data):
+    """Chữ trong file xlsx/docx (bỏ thẻ XML, để số bị tách nhiều đoạn chữ của Word vẫn dò được)."""
+    import io as _io
+    import zipfile
+    if not data:
+        return ""
+    try:
+        with zipfile.ZipFile(_io.BytesIO(data)) as z:
+            parts = [z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.endswith(".xml")]
+    except zipfile.BadZipFile:
+        return data.decode("utf-8", "ignore") if isinstance(data, bytes) else str(data)
+    return re.sub(r"<[^>]+>", "", "".join(parts))
+
+
+def _lot_mode_bytes(store, rec, mode, skip_h=False):
+    """Nội dung file của một chứng từ (như khi xuất) nhưng không ghi file, không đụng thư mục lô."""
+    import io as _io
+    cust = rec["customer"]
+    if mode == "CHECK" or mode == "BKLS":
+        return b""
+    if mode.startswith("R:"):
+        if mode[2:] not in store.custom_forms(cust):
+            return b""
+        return _form_fill_bytes(rec, os.path.join(store.template_folder(cust), "rieng", mode[2:]))[0]
+    if mode == "M22":
+        import mau_word_forms
+        return mau_word_forms.m22_arizon(_iso_to_date(rec.get("docDate")), rec.get("tkNo"), rec.get("tkNhap"))
+    form = store.form_override(cust, mode) if mode in FORM_MODES else None
+    if form:
+        return _form_fill_bytes(rec, form)[0]
+    if mode == "PLX" and cust not in BUILTIN_CUSTOMERS and is_sunlu(PROFILES.get(cust, {})):
+        return plx_sunlu_docx(rec)
+    wb = lot_mode_workbook(store, rec, mode, skip_h)[0]
+    out = _io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _sent_needles(rk, sent):
+    """Các dạng giá trị đánh dấu có thể hiện trong file (ngày có thể thành số ngày kiểu Excel)."""
+    if rk != "poDate":
+        return (sent,)
+    d = datetime.date(2093, 9, 17)
+    return ("2093", str((d - datetime.date(1899, 12, 30)).days))
+
+
+def lot_field_docs(store, rec, skip_h=False, modes=None):
+    """{khóa ô bước ④: [tên chứng từ của bộ có in số đó]}, theo đúng mẫu của khách (kể cả mẫu riêng, form sửa ở Kho mẫu).
+    Dựng thử từng chứng từ với giá trị đánh dấu ở mọi ô rồi dò trong file; chứng từ dựng lỗi thì bỏ qua."""
+    srec = dict(rec, **{rk: sent for _k, rk, _l, sent in LOT_INFO_FIELDS})
+    srec["poDates"] = {}
+    out = {k: [] for k, *_ in LOT_INFO_FIELDS}
+    for mode in modes or lot_bundle_modes(rec):
+        try:
+            text = _doc_plain_text(_lot_mode_bytes(store, srec, mode, skip_h))
+        except Exception as e:  # noqa: BLE001 - chỉ là gợi ý, không chặn xuất
+            log_soft_error(f"Không dò được ô số của chứng từ {mode}: {e}")
+            continue
+        for key, rk, _label, sent in LOT_INFO_FIELDS:
+            if any(n in text for n in _sent_needles(rk, sent)):
+                out[key].append(lot_mode_label(mode))
+    return out
+
+
+def lot_field_fallback(prof, key):
+    """Ô để trống nhưng chứng từ vẫn có số nhờ giá trị mặc định của khách (xe, lái xe, số lệnh điều động)."""
+    return bool({"xe": prof.get("xe"), "driver": prof.get("driver"), "ldd": prof.get("lenhSeq")}.get(key))
 
 
 # ---- FORM CHỨNG TỪ SỬA Ở KHO MẪU: thay mẫu dựng sẵn bằng file Word/Excel có ô {{...}} của riêng khách ----------------------------
