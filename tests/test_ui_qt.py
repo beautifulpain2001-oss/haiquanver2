@@ -7,7 +7,7 @@ import time
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-pytest.importorskip("PySide6.QtWidgets")
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)  # thiếu libEGL... thì bỏ qua, không dừng cả bộ test
 
 import hongthien_desktop_app as core  # noqa: E402
 from test_po_parsers import KODI_PO_TEXT  # noqa: E402

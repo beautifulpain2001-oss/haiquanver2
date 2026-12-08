@@ -1,5 +1,5 @@
 -r requirements.txt
-pytest>=8.0
+pytest>=8.2
 # OCR PDF scan (tests/test_ocr.py; cần thêm chương trình Tesseract + dữ liệu tiếng Việt)
 pillow>=10.0
 pytesseract>=0.3.10

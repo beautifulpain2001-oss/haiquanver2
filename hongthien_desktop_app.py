@@ -9205,8 +9205,10 @@ def plan_add_files(customs_root, cust_name, day, paths, pxk_no=""):
     if not no:
         no = next((n for _p, k, n in cls if k == "TK" and n), "")
     if not no:
-        for n in (os.listdir(folder) if os.path.isdir(folder) else []):
-            m = re.match(r"(?:PXK|H[ĐD]|Invoice)\s+(\d+)(?:_\d+)?\.pdf$", n, re.I) or re.match(r"0*(\d{3,9})_\d{12}", n)
+        # File 'PXK/HĐ/Invoice <số>' trước, rồi mới đến tên tờ khai '<số>_<số tờ khai>'; sắp xếp để không phụ thuộc thứ tự os.listdir
+        names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+        for pat in (r"(?:PXK|H[ĐD]|Invoice)\s+(\d+)(?:_\d+)?\.pdf$", r"0*(\d{3,9})_\d{12}"):
+            m = next((m for m in (re.match(pat, n, re.I) for n in names) if m), None)
             if m:
                 no = m.group(1)
                 break

@@ -6,7 +6,7 @@ import os
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-pytest.importorskip("PySide6.QtWidgets")
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)  # thiếu libEGL... thì bỏ qua, không dừng cả bộ test
 
 PAGE_MODULES = {
     "DeclarationsPage": "ui_qt.pages.declarations",

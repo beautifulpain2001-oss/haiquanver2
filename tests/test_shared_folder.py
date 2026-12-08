@@ -176,6 +176,24 @@ def test_add_files_renames_pdfs_by_pxk_number_and_splits_folders(tmp_path):
     assert os.path.basename(again[0]) == f"Invoice {no}_2.pdf"  # không ghi đè
 
 
+def test_add_files_folder_pxk_number_not_depend_on_listing_order(tmp_path, monkeypatch):
+    """Lấy số PXK từ file đã có trong thư mục: file 'PXK/HĐ/Invoice <số>' ưu tiên hơn tên tờ khai '<số>_<số tờ khai>',
+    bất kể hệ điều hành liệt kê file theo thứ tự nào (trước đây trên GitHub ra 113 thay vì 247)."""
+    root = tmp_path / "HAI_QUAN"
+    day = root / "Able" / "2026_Thang_04" / "2026-04-01"
+    day.mkdir(parents=True)
+    names = ["00000113_308389723740.xls", "dsh113.xlsx", "PXK 247.pdf", "HĐ 247.pdf", "Invoice 247.pdf"]
+    for n in names:
+        (day / n).write_text("x")
+    real = os.listdir
+    src = tmp_path / "ivable113.pdf"
+    src.write_text("x")
+    for order in (names, list(reversed(names))):
+        monkeypatch.setattr(app.os, "listdir", lambda p, _o=order: list(_o) if os.path.normpath(str(p)) == os.path.normpath(str(day)) else real(p))
+        no, plan = app.plan_add_files(str(root), "Able", "2026-04-01", [str(src)], "")
+        assert no == "247" and plan[0]["new_name"] == "Invoice 247.pdf"
+
+
 def test_reorganize_renames_standard_folder_to_date_and_pxk(tmp_path):
     hq = tmp_path / "HAI_QUAN"
     d = hq / "Arizon" / "2026_Thang_11" / "2026-11-03_02"
