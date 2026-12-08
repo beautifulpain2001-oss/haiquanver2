@@ -318,7 +318,7 @@ def apply_vehicle_pairs(pairs=None):
 
 # Chữ ký + mộc công ty in ở cuối Invoice: người dùng tự chọn file ảnh trên máy ở Cài đặt (không gửi đi đâu). Ảnh chép vào
 # HAI_QUAN/_HE_THONG/chu_ky_moc/ (máy khác dùng chung thư mục dữ liệu cũng có); tùy chọn lưu trong khóa "chu_ky_moc" của dữ liệu hệ thống.
-SIG_DEFAULTS = {"on": True, "moc": "", "ky": "", "cao_cm": 3.5}
+SIG_DEFAULTS = {"on": True, "moc": "", "ky": "", "cao_cm": 3.5, "thay_ten": False}
 SIG_CFG = dict(SIG_DEFAULTS)
 SIG_DIR = {"path": ""}
 SIG_TOKEN = "chu_ky_moc"
@@ -1502,7 +1502,7 @@ class DedicatedDataStore:
     def signature_info(self):
         """{"on", "cao_cm", "moc", "ky"}: moc/ky là đường dẫn ảnh đang dùng ("" = chưa chọn hoặc file đã mất)."""
         apply_signature_cfg(self.chu_ky_moc, self.sig_folder())
-        out = {"on": bool(SIG_CFG.get("on")), "cao_cm": float(SIG_CFG.get("cao_cm") or SIG_DEFAULTS["cao_cm"])}
+        out = {"on": bool(SIG_CFG.get("on")), "thay_ten": bool(SIG_CFG.get("thay_ten")), "cao_cm": float(SIG_CFG.get("cao_cm") or SIG_DEFAULTS["cao_cm"])}
         for kind in ("moc", "ky"):
             name = SIG_CFG.get(kind)
             path = os.path.join(self.sig_folder(), name) if name else ""
@@ -1554,8 +1554,10 @@ class DedicatedDataStore:
                 os.remove(os.path.join(self.sig_folder(), old))
         return self.signature_info()
 
-    def set_signature_opts(self, on=None, cao_cm=None):
+    def set_signature_opts(self, on=None, cao_cm=None, thay_ten=None):
         cfg = dict(self.chu_ky_moc)
+        if thay_ten is not None:
+            cfg["thay_ten"] = bool(thay_ten)
         if on is not None:
             cfg["on"] = bool(on)
         if cao_cm is not None:
@@ -10228,6 +10230,9 @@ def stamp_invoice_signature(ws, files=None):
         if mr.min_row <= hit.row <= mr.max_row and mr.min_col <= hit.column <= mr.max_col:
             r1, c1, r2, c2 = mr.min_row, mr.min_col, mr.max_row, mr.max_col
             break
+    if SIG_CFG.get("thay_ten"):  # ảnh đã có sẵn tên công ty: bỏ dòng tên in sẵn, ảnh bắt đầu từ chính dòng đó
+        hit.value = None
+        return stamp_signature(ws, r1, c1, c2, files)
     return stamp_signature(ws, r2 + 1, c1, c2, files)
 
 

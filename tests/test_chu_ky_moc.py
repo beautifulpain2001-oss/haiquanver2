@@ -111,3 +111,12 @@ def test_pdf_export_uses_converter(store, seed, monkeypatch):
     res = app.lot_export(store, _rec(seed), "PKLPDF")
     assert res["path"].endswith(".pdf") and os.path.isfile(res["path"]) and made[0].endswith(".xlsx")
     assert app.lot_mode_label("PKLPDF").startswith("Invoice PDF")
+
+
+def test_replace_company_name_line_when_image_has_name(store, seed, tmp_path):
+    store.set_signature_image("moc", _img(tmp_path / "m.png", "red"))
+    store.set_signature_opts(thay_ten=True)
+    ws = openpyxl.load_workbook(app.lot_export(store, seed["tesa"], "PKL")["path"]).worksheets[0]
+    bottom = [c for row in ws.iter_rows() for c in row if c.value == app.HT_NAME]
+    assert [c.row for c in bottom] == [4] or all(c.row < 10 for c in bottom)  # chỉ còn tên ở phần đầu (người xuất khẩu)
+    assert len(ws._images) == 1

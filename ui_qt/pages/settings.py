@@ -70,6 +70,9 @@ class SettingsPage(_Page):
         self.sig_on = QCheckBox("Chèn chữ ký + mộc vào cuối Invoice khi xuất")
         self.sig_on.toggled.connect(self.save_sig_on)
         sl.addWidget(self.sig_on)
+        self.sig_ten = QCheckBox("Ảnh đã có sẵn tên công ty: bỏ dòng tên công ty in sẵn ở cuối Invoice, ảnh thay vào chỗ đó")
+        self.sig_ten.toggled.connect(self.save_sig_ten)
+        sl.addWidget(self.sig_ten)
         self.sig_prev = {}
         for kind, label in (("moc", "Mộc công ty"), ("ky", "Chữ ký")):
             r = QHBoxLayout()
@@ -301,6 +304,9 @@ class SettingsPage(_Page):
         self.sig_on.blockSignals(True)
         self.sig_on.setChecked(info["on"])
         self.sig_on.blockSignals(False)
+        self.sig_ten.blockSignals(True)
+        self.sig_ten.setChecked(info["thay_ten"])
+        self.sig_ten.blockSignals(False)
         self.sig_cao.setValue(info["cao_cm"])
         for kind, prev in self.sig_prev.items():
             pm = QPixmap(info[kind]) if info[kind] else QPixmap()
@@ -336,6 +342,10 @@ class SettingsPage(_Page):
             self.sig_msg.setText("Đã bật, nhưng chưa có ảnh nào: bấm “Chọn ảnh trên máy…”.")
         else:
             self.sig_msg.setText("✅  Đã bật chèn chữ ký + mộc." if on else "Đã tắt: Invoice xuất ra không có chữ ký + mộc.")
+
+    def save_sig_ten(self, on):
+        self.store.set_signature_opts(thay_ten=on)
+        self.sig_msg.setText("✅  Invoice xuất ra sẽ không in dòng tên công ty, ảnh thay vào chỗ đó." if on else "Invoice vẫn in dòng tên công ty, ảnh nằm ngay dưới.")
 
     def save_sig_cao(self):
         self.store.set_signature_opts(cao_cm=self.sig_cao.value())
