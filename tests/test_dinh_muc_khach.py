@@ -112,11 +112,11 @@ def test_hop_thoai_kg_kien(qapp, store, tmp_path, monkeypatch):
     monkeypatch.setattr(widgets, "warn", lambda *a, **k: None)
     seed_quangich_250(store)
     dlg = DinhMucDialog(app, store, "quangich")
-    assert dlg.key == "quangich" and dlg.table.rowCount() == 2 and dlg.table.item(0, 3).text() == "250"
-    dlg.table.item(1, 3).setText("280")  # sửa tay -> tự khóa
-    assert dlg.rows[1]["div"] == 280 and dlg.rows[1]["khoa"] and dlg.table.item(1, 5).checkState() == Qt.Checked
+    assert dlg.key == "quangich" and dlg.table.rowCount() == 2 and dlg.table.item(0, 4).text() == "250"
+    dlg.table.item(1, 4).setText("280")  # sửa tay -> tự khóa
+    assert dlg.rows[1]["div"] == 280 and dlg.rows[1]["khoa"] and dlg.table.item(1, 6).checkState() == Qt.Checked
     dlg.load_invoice([invoice(tmp_path / "inv.xlsx")])
-    assert dlg.table.item(0, 3).text() == "300" and dlg.table.item(1, 3).text() == "280"
+    assert dlg.table.item(0, 4).text() == "300" and dlg.table.item(1, 4).text() == "280"
     assert "Giữ nguyên 1 ô" in dlg.msg.text()
     dlg.save()
     assert {r["code"]: r["div"] for r in store.dinh_muc_rows("quangich")} == {"2V01PRB000002": 300, "2V01PRB000004": 280}
