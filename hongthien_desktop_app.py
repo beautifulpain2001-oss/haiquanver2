@@ -316,6 +316,36 @@ def apply_vehicle_pairs(pairs=None):
     VEHICLE_PAIRS[:] = copy.deepcopy(VEHICLE_DEFAULTS if pairs is None else pairs)
 
 
+# Chữ ký + mộc công ty in ở cuối Invoice: người dùng tự chọn file ảnh trên máy ở Cài đặt (không gửi đi đâu). Ảnh chép vào
+# HAI_QUAN/_HE_THONG/chu_ky_moc/ (máy khác dùng chung thư mục dữ liệu cũng có); tùy chọn lưu trong khóa "chu_ky_moc" của dữ liệu hệ thống.
+SIG_DEFAULTS = {"on": True, "moc": "", "ky": "", "cao_cm": 3.5}
+SIG_CFG = dict(SIG_DEFAULTS)
+SIG_DIR = {"path": ""}
+SIG_TOKEN = "chu_ky_moc"
+
+
+def apply_signature_cfg(cfg=None, folder=None):
+    """Đặt tùy chọn chữ ký + mộc đang dùng (None = mặc định: chưa có ảnh nên không chèn gì)."""
+    SIG_CFG.clear()
+    SIG_CFG.update(SIG_DEFAULTS)
+    SIG_CFG.update({k: v for k, v in (cfg or {}).items() if k in SIG_DEFAULTS})
+    if folder is not None:
+        SIG_DIR["path"] = folder
+
+
+def signature_files():
+    """[(loại, đường dẫn ảnh)] đang bật và còn file: mộc trước, chữ ký sau. Trống = không chèn."""
+    if not SIG_CFG.get("on") or not SIG_DIR["path"]:
+        return []
+    out = []
+    for kind in ("moc", "ky"):
+        name = SIG_CFG.get(kind)
+        path = os.path.join(SIG_DIR["path"], name) if name else ""
+        if path and os.path.isfile(path):
+            out.append((kind, path))
+    return out
+
+
 # Hồ sơ gốc của 3 khách có sẵn, để áp lại khi nạp dữ liệu (rồi mới áp phần người dùng đã sửa)
 _PROFILE_DEFAULTS = copy.deepcopy(PROFILES)
 
@@ -807,6 +837,7 @@ class DedicatedDataStore:
         self.custom_items = {}
         self.vehicles = None  # danh sách cặp lái xe + biển số người dùng đã sửa (Cài đặt); None = dùng mặc định
         self.company = {}  # thông tin công ty người dùng đã sửa (Cài đặt); trống = dùng mặc định
+        self.chu_ky_moc = {}  # tùy chọn chữ ký + mộc cuối Invoice (Cài đặt); ảnh nằm ở _HE_THONG/chu_ky_moc/
         self.profile_overrides = {}  # chỗ người dùng đã sửa trên 3 khách có sẵn (mục Khách hàng)
         self.records = []
         self._sigs, self._loaded_ids = {}, set()
@@ -1101,6 +1132,8 @@ class DedicatedDataStore:
         self.company = data.get("company_info") or {}
         vp = data.get("vehicle_pairs")
         self.vehicles = vp if isinstance(vp, list) else None
+        ck = data.get("chu_ky_moc")
+        self.chu_ky_moc = dict(ck) if isinstance(ck, dict) else {}
         self.profile_overrides = data.get("profile_overrides") or {}
         self.suppliers = list(data.get("suppliers") or [])
         self.supplier_pref = dict(data.get("supplier_pref") or {})
@@ -1112,6 +1145,7 @@ class DedicatedDataStore:
         self.register_custom_profiles()
         self._link_shared_catalogs()
         apply_vehicle_pairs(self.vehicles)
+        apply_signature_cfg(self.chu_ky_moc, self.sig_folder())
         apply_company(self.company)  # luôn áp lại: mỗi kho dữ liệu có thông tin công ty riêng
         apply_profile_overrides(self.profile_overrides)
         self.rebuild_erp_map()
@@ -1460,6 +1494,75 @@ class DedicatedDataStore:
         apply_profile_overrides(self.profile_overrides)
         self.save_catalog()
         return self.company_info()
+
+    # --- chữ ký + mộc cuối Invoice
+    def sig_folder(self):
+        return os.path.join(self.customs_root(), self.HE_THONG_DIR, "chu_ky_moc")
+
+    def signature_info(self):
+        """{"on", "cao_cm", "moc", "ky"}: moc/ky là đường dẫn ảnh đang dùng ("" = chưa chọn hoặc file đã mất)."""
+        apply_signature_cfg(self.chu_ky_moc, self.sig_folder())
+        out = {"on": bool(SIG_CFG.get("on")), "cao_cm": float(SIG_CFG.get("cao_cm") or SIG_DEFAULTS["cao_cm"])}
+        for kind in ("moc", "ky"):
+            name = SIG_CFG.get(kind)
+            path = os.path.join(self.sig_folder(), name) if name else ""
+            out[kind] = path if path and os.path.isfile(path) else ""
+        return out
+
+    def set_signature_image(self, kind, src):
+        """Chép ảnh `src` (mộc hoặc chữ ký) vào _HE_THONG/chu_ky_moc/ dạng PNG: cắt bớt lề trống, nền trắng thành trong suốt
+        (chữ ký đè lên mộc không bị ô trắng che). Ném ValueError (tiếng Việt) nếu file không phải ảnh."""
+        if kind not in ("moc", "ky"):
+            raise ValueError("Chỉ chọn ảnh mộc hoặc ảnh chữ ký.")
+        try:
+            from PIL import Image as _PImg
+            with _PImg.open(src) as im:
+                im = im.convert("RGBA")
+        except Exception:
+            raise ValueError("File này không mở được như ảnh. Chọn file ảnh PNG hoặc JPG.")
+        px = im.load()
+        w, h = im.size
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a and r > 235 and g > 235 and b > 235:
+                    px[x, y] = (255, 255, 255, 0)
+        box = im.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()
+        if not box:
+            raise ValueError("Ảnh này trống (toàn nền trắng), không thấy chữ ký/mộc.")
+        im = im.crop(box)
+        folder = self.sig_folder()
+        os.makedirs(folder, exist_ok=True)
+        name = f"{kind}_{int(time.time())}.png"  # tên mới mỗi lần chọn: máy khác không đọc nhầm ảnh cũ đang đồng bộ dở
+        im.save(os.path.join(folder, name), "PNG")
+        old = self.chu_ky_moc.get(kind)
+        self.chu_ky_moc = dict(self.chu_ky_moc, **{kind: name})
+        if "on" not in self.chu_ky_moc:
+            self.chu_ky_moc["on"] = True
+        self.save_catalog()
+        if old and old != name:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(folder, old))
+        return self.signature_info()
+
+    def clear_signature_image(self, kind):
+        old = self.chu_ky_moc.get(kind)
+        self.chu_ky_moc = {k: v for k, v in self.chu_ky_moc.items() if k != kind}
+        self.save_catalog()
+        if old:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(self.sig_folder(), old))
+        return self.signature_info()
+
+    def set_signature_opts(self, on=None, cao_cm=None):
+        cfg = dict(self.chu_ky_moc)
+        if on is not None:
+            cfg["on"] = bool(on)
+        if cao_cm is not None:
+            cfg["cao_cm"] = max(1.0, min(8.0, float(cao_cm)))
+        self.chu_ky_moc = cfg
+        self.save_catalog()
+        return self.signature_info()
 
     def vehicle_list(self):
         """Danh sách cặp lái xe + biển số đang dùng để chọn ngẫu nhiên cho mỗi lô."""
@@ -2878,7 +2981,7 @@ class DedicatedDataStore:
     #                                   trong thư mục lô của bộ đó, nên hai máy khai hai bộ khác nhau không ghi chung một file.
     # Lưu: chỉ ghi file của khách có thay đổi; máy khác vừa ghi file đó thì gộp 3 bên (như PR đồng bộ thư mục chung).
     HE_THONG_DIR, HE_THONG_FILE, KHACH_FILE_PRE = "_HE_THONG", "he_thong.json", "DU_LIEU_"
-    _HT_CAT_KEYS = ("company", "address", "tax_code", "company_info", "vehicle_pairs", "erp_catalog", "item_mem", "suppliers",
+    _HT_CAT_KEYS = ("company", "address", "tax_code", "company_info", "vehicle_pairs", "chu_ky_moc", "erp_catalog", "item_mem", "suppliers",
                     "tesa_dinh_muc_v", "tesa_dinh_muc_dt_v", "dinh_muc_kh_v")
     _PER_KH_CAT_KEYS = ("custom_profiles", "custom_items", "profile_overrides", "dinh_muc_kh", "erp_rieng", "ten_khai_bao")  # {mã khách: ...}: mỗi khách vào file của mình
     _SHIRAI_CAT_KEYS = ("weights_db", "supplier_pref", "ten_kh_tay")
@@ -3697,6 +3800,7 @@ class DedicatedDataStore:
             "tax_code": MST_HT,
             "company_info": self.company,
             "vehicle_pairs": self.vehicles,
+            "chu_ky_moc": self.chu_ky_moc,
             "profile_overrides": self.profile_overrides,
             "weights_db": self.weights_db,
             "erp_catalog": self.erp_catalog,
@@ -6129,6 +6233,18 @@ def build_pkl_shirai_sheet(wb, rec, sheet_name=None):
 
 
 def build_invoice_pkl_sheet(wb, rec, sheet_name="Invoice_PKL", skip_h=False):
+    """Dựng sheet Invoice theo khách; ghi nhớ sheet đó (wb._ht_invoice_sheets) để chèn chữ ký + mộc khi ghi file."""
+    before = set(wb.sheetnames)
+    res = _build_invoice_pkl_sheet(wb, rec, sheet_name, skip_h)
+    new = [n for n in wb.sheetnames if n not in before]
+    try:
+        wb._ht_invoice_sheets = list(getattr(wb, "_ht_invoice_sheets", [])) + new
+    except Exception:
+        pass
+    return res
+
+
+def _build_invoice_pkl_sheet(wb, rec, sheet_name="Invoice_PKL", skip_h=False):
     if is_best_docset(rec):
         return build_pkl_best_sheet(wb, rec, sheet_name)
     prof_a = PROFILES.get(rec.get("customer"), {})
@@ -10011,6 +10127,131 @@ def lot_mode_label(mode):
     return LOT_MODE_LABELS.get(mode) or (os.path.splitext(mode[2:])[0] if str(mode).startswith("R:") else str(mode))
 
 
+def _col_px(ws, col):
+    """Bề rộng cột (điểm ảnh) như Excel hiển thị ở 100%."""
+    cd = ws.column_dimensions[get_column_letter(col)]
+    if cd.hidden:
+        return 0
+    w = cd.width if cd.width else 8.43
+    return int(w * 7 + 5)
+
+
+def _row_px(ws, row):
+    h = ws.row_dimensions[row].height
+    return int((h if h else 15) * 96 / 72)
+
+
+def stamp_signature(ws, row, col1, col2, files=None):
+    """Đặt ảnh mộc + chữ ký (Cài đặt) từ dòng `row`, căn giữa theo cột col1..col2. Có cả hai: mộc bên trái đè lên
+    phần đầu chữ ký như ký đóng dấu thật. Nới vùng in cho đủ chỗ ảnh. Trả True nếu đã chèn."""
+    files = signature_files() if files is None else files
+    if not files:
+        return False
+    from openpyxl.drawing.image import Image as XlImage
+    from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
+    from openpyxl.utils.units import pixels_to_EMU
+    from PIL import Image as _PImg
+    import io as _io
+    tall = float(SIG_CFG.get("cao_cm") or SIG_DEFAULTS["cao_cm"]) / 2.54 * 96  # chiều cao ảnh mộc (điểm ảnh)
+    imgs = []
+    for kind, path in files:
+        with open(path, "rb") as f:
+            data = f.read()
+        with _PImg.open(_io.BytesIO(data)) as im:
+            iw, ih = im.size
+        h = tall * (0.75 if kind == "ky" and len(files) > 1 else 1.0)  # chữ ký thấp hơn mộc một chút
+        imgs.append((kind, data, int(iw * h / ih), int(h)))
+    box_w = sum(_col_px(ws, c) for c in range(col1, col2 + 1))
+    if len(imgs) == 2:
+        (_, _, mw, mh), (_, _, kw, kh) = imgs
+        overlap = int(mw * 0.4)
+        group_w = mw + kw - overlap
+        scale = min(1.0, box_w / group_w) if group_w else 1.0
+        imgs = [(k, d, int(w * scale), int(h * scale)) for k, d, w, h in imgs]
+        (_, _, mw, mh), (_, _, kw, kh) = imgs
+        group_w = mw + kw - int(mw * 0.4)
+        left = max(0, (box_w - group_w) // 2)
+        place = [(left, 0), (left + mw - int(mw * 0.4), max(0, (mh - kh) // 2))]
+        total_h = mh
+    else:
+        k, d, w, h = imgs[0]
+        scale = min(1.0, box_w / w) if w else 1.0
+        imgs = [(k, d, int(w * scale), int(h * scale))]
+        place = [(max(0, (box_w - imgs[0][2]) // 2), 0)]
+        total_h = imgs[0][3]
+    for (kind, data, w, h), (dx, dy) in zip(imgs, place):
+        col, off = col1, dx  # đổi khoảng lệch ngang thành (cột, lệch trong cột) cho Excel
+        while col < col2 and off >= _col_px(ws, col):
+            off -= _col_px(ws, col)
+            col += 1
+        r, roff = row, dy
+        while roff >= _row_px(ws, r):
+            roff -= _row_px(ws, r)
+            r += 1
+        img = XlImage(_io.BytesIO(data))
+        img.width, img.height = w, h
+        marker = AnchorMarker(col=col - 1, colOff=pixels_to_EMU(off), row=r - 1, rowOff=pixels_to_EMU(roff))
+        img.anchor = OneCellAnchor(_from=marker, ext=XDRPositiveSize2D(pixels_to_EMU(w), pixels_to_EMU(h)))
+        ws.add_image(img)
+    end, acc = row, 0
+    while acc < total_h:
+        acc += _row_px(ws, end)
+        end += 1
+    try:  # vùng in phải chứa hết ảnh
+        pa = ws.print_area
+        m = re.search(r"\$?([A-Z]+)\$?(\d+)\s*$", str(pa[0] if isinstance(pa, (list, tuple)) else pa or ""))
+        if m and int(m.group(2)) < end:
+            first = str(pa[0] if isinstance(pa, (list, tuple)) else pa).split("!")[-1].split(":")[0].replace("$", "")
+            ws.print_area = f"{first}:{m.group(1)}{end}"
+    except Exception:
+        pass
+    return True
+
+
+def stamp_invoice_signature(ws, files=None):
+    """Chèn chữ ký + mộc vào Invoice dựng sẵn: ngay dưới dòng tên công ty ở CUỐI trang (ô chứa tên Hồng Thiên thấp nhất),
+    căn giữa theo ô gộp của tên đó. Không thấy tên công ty ở cuối thì không chèn. Trả True nếu đã chèn."""
+    files = signature_files() if files is None else files
+    if not files:
+        return False
+    name = re.sub(r"\s+", " ", str(HT_NAME or "")).strip().upper()
+    hit = None
+    for row in ws.iter_rows():
+        for c in row:
+            if isinstance(c.value, str) and re.sub(r"\s+", " ", c.value).strip().upper() == name and (hit is None or c.row >= hit.row):
+                hit = c
+    if hit is None or hit.row <= 10:  # tên công ty ở phần đầu (người bán) không phải chỗ ký
+        return False
+    r1, c1, r2, c2 = hit.row, hit.column, hit.row, hit.column
+    for mr in ws.merged_cells.ranges:
+        if mr.min_row <= hit.row <= mr.max_row and mr.min_col <= hit.column <= mr.max_col:
+            r1, c1, r2, c2 = mr.min_row, mr.min_col, mr.max_row, mr.max_col
+            break
+    return stamp_signature(ws, r2 + 1, c1, c2, files)
+
+
+def stamp_signature_tokens(wb, files=None):
+    """Mẫu riêng / form Excel: ô chứa {{chu_ky_moc}} là chỗ đặt chữ ký + mộc (căn giữa theo ô gộp của ô đó). Ô được xóa chữ
+    dù có ảnh hay không. Trả số chỗ đã chèn ảnh."""
+    files = signature_files() if files is None else files
+    tok = re.compile(r"\{\{\s*" + SIG_TOKEN + r"\s*\}\}")
+    n = 0
+    for ws in wb.worksheets:
+        spots = [c for row in ws.iter_rows() for c in row if isinstance(c.value, str) and tok.search(c.value)]
+        for c in spots:
+            rest = tok.sub("", c.value).strip()
+            c.value = rest or None
+            c1 = c2 = c.column
+            for mr in ws.merged_cells.ranges:
+                if mr.min_row <= c.row <= mr.max_row and mr.min_col <= c.column <= mr.max_col:
+                    c1, c2 = mr.min_col, mr.max_col
+                    break
+            if files and stamp_signature(ws, c.row, c1, c2, files):
+                n += 1
+    return n
+
+
 def print_ready_workbook(wb):
     """Mở file ra là in được: sheet nào chưa đặt trang in thì in vừa bề ngang một trang A4 (bảng rộng thì in ngang),
     sheet nào chưa có vùng in thì để Excel in đúng vùng có dữ liệu. Không đổi số liệu (file nạp Bkav vẫn nạp được)."""
@@ -10036,14 +10277,37 @@ def print_ready_workbook(wb):
     return wb
 
 
-def _xlsx_print_ready_bytes(data):
-    """File Excel điền từ form: chữ dài tự xuống dòng / dòng tự cao như chứng từ dựng sẵn, rồi đặt trang in."""
+def stamp_workbook_invoices(wb):
+    """Chèn chữ ký + mộc vào các sheet Invoice của workbook dựng sẵn (sau khi đã chỉnh cột/dòng). Lỗi ảnh không chặn xuất."""
+    files = signature_files()
+    if not files:
+        return 0
+    n = 0
+    for name in getattr(wb, "_ht_invoice_sheets", []) or []:
+        if name in wb.sheetnames:
+            try:
+                n += bool(stamp_invoice_signature(wb[name], files))
+            except Exception as e:
+                log_soft_error(f"Không chèn được chữ ký + mộc vào Invoice: {e}")
+    return n
+
+
+def _xlsx_print_ready_bytes(data, invoice=False):
+    """File Excel điền từ form: chữ dài tự xuống dòng / dòng tự cao như chứng từ dựng sẵn, rồi đặt trang in.
+    Ô {{chu_ky_moc}} thành ảnh chữ ký + mộc; form Invoice (invoice=True) không có ô đó thì đặt dưới tên công ty ở cuối."""
     import io as _io
     try:
         wb = openpyxl.load_workbook(_io.BytesIO(data))
         if mau_chung_tu:
             mau_chung_tu.autofit_workbook(wb)
         print_ready_workbook(wb)
+        try:
+            if not stamp_signature_tokens(wb) and invoice:
+                for ws in wb.worksheets:
+                    if stamp_invoice_signature(ws):
+                        break
+        except Exception as e:
+            log_soft_error(f"Không chèn được chữ ký + mộc vào file điền từ form: {e}")
         out = _io.BytesIO()
         wb.save(out)
         return out.getvalue()
@@ -10071,17 +10335,18 @@ def _form_fill_bytes(rec, path):
               "kien": lot_totals(rec)["kien"], "kien_gop": is_best_docset(prof)}
     ext = os.path.splitext(path)[1]
     batch, rows = mau_rieng.batch_values(rec, prof, consts), mau_rieng.item_values(rec, prof.get("qcItems"))
+    batch[SIG_TOKEN] = "{{" + SIG_TOKEN + "}}" if ext.lower() in (".xlsx", ".xlsm") else ""  # Excel: giữ chỗ, ghi file thì thay bằng ảnh
     if os.path.basename(path) in (prof.get("riengMoiMa") or []) and ext.lower() in (".xlsx", ".xlsm"):
         return mau_rieng.fill_xlsx_per_item(data, batch, rows)  # mỗi mã hàng một phiếu (một sheet), VD phiếu kiểm tra chất lượng TSCO
     return mau_rieng.fill(ext, data, batch, rows)
 
 
-def lot_export_form_file(rec, path, out_base, work_dir):
+def lot_export_form_file(rec, path, out_base, work_dir, invoice=False):
     """Điền số liệu lô `rec` vào file form Word/Excel `path` (ô {{...}}) và ghi ra work_dir/<out_base>.<đuôi file form>."""
     out, unknown = _form_fill_bytes(rec, path)
     ext = os.path.splitext(path)[1]
     if ext.lower() in (".xlsx", ".xlsm"):
-        out = _xlsx_print_ready_bytes(out)
+        out = _xlsx_print_ready_bytes(out, invoice=invoice)
     out_name = out_base + ext
     out_path = os.path.join(work_dir, out_name)
     with open(out_path, "wb") as f:
@@ -10099,6 +10364,14 @@ def lot_export(store, rec, mode="ALL", skip_h=False):
     """
     store.sync()  # máy khác có thể vừa lưu hồ sơ dùng số PXK này
     store.check_pxk_free(rec)
+    if mode == "PKLPDF":  # Invoice dạng PDF (có chữ ký + mộc nếu đã chọn ở Cài đặt): xuất Excel như thường rồi in ra PDF
+        res = _lot_export_one(store, rec, "PKL", skip_h)
+        pdf = os.path.splitext(res["path"])[0] + ".pdf"
+        xlsx_to_pdf(res["path"], pdf)
+        res = dict(res, path=pdf, fname=os.path.basename(pdf))
+        store.write_lot_card(rec, os.path.dirname(pdf))
+        store.latest_set_save(rec, [("PKLPDF", pdf)])
+        return res
     res = _lot_export_one(store, rec, mode, skip_h)
     store.write_lot_card(rec, os.path.dirname(res["path"]))
     store.latest_set_save(rec, [(mode, res["path"])])  # bản sao vào Kho mẫu: bộ chứng từ mới nhất của khách
@@ -10152,7 +10425,7 @@ def _lot_export_one(store, rec, mode="ALL", skip_h=False):
         return {"path": out_path, "fname": fname, "problems": [], "dsh": None}
     form = store.form_override(rec["customer"], mode) if mode in FORM_MODES else None
     if form:  # khách đã sửa form của chứng từ này ở Kho mẫu: xuất theo form đó thay cho mẫu dựng sẵn
-        return lot_export_form_file(rec, form, f"{FORM_FILE_PREFIX[mode]}_{rec['customer']}_{s_key}", work_dir)
+        return lot_export_form_file(rec, form, f"{FORM_FILE_PREFIX[mode]}_{rec['customer']}_{s_key}", work_dir, invoice=(mode == "PKL"))
 
     wb, fname, problems = lot_mode_workbook(store, rec, mode, skip_h)
     out_path = os.path.join(work_dir, fname)
@@ -10166,6 +10439,7 @@ def _lot_export_one(store, rec, mode="ALL", skip_h=False):
         mau_chung_tu.autofit_workbook(wb)  # chữ dài tự xuống dòng, dòng tự cao, cột số vừa đủ: mở ra là in được
     if mode not in ("VAT", "PXK"):  # file nạp Bkav rộng hơn 40 cột: in vừa 1 trang thì chữ quá nhỏ, để nguyên như Bkav
         print_ready_workbook(wb)
+    stamp_workbook_invoices(wb)  # chữ ký + mộc cuối Invoice (ảnh chọn ở Cài đặt; tắt/chưa chọn thì không chèn)
     wb.save(out_path)
     return {"path": out_path, "fname": fname, "problems": problems, "dsh": None}
 
@@ -10240,8 +10514,53 @@ LOT_MODE_LABELS = {
     "PLX": "Phụ lục X", "PGH": "Phiếu giao hàng", "DCCN": "Đối chiếu công nợ", "DNTT": "Đề nghị thanh toán",
     "CHECK": "Kiểm tra chéo", "BBGH": "Biên bản bàn giao", "PO": "Đơn đặt hàng (PO)",
     "BDC": "Bảng đối chiếu hàng hóa", "SC": "Sale Contract 销售合同", "M22": "Mẫu số 22 (nhập khẩu tại chỗ)", "BKLS": "Bảng kê lâm sản (pallet)",
-    "TKCHECK": "Kiểm tra tờ khai",
+    "TKCHECK": "Kiểm tra tờ khai", "PKLPDF": "Invoice PDF (chữ ký + mộc)",
 }
+
+
+def xlsx_to_pdf(src, dst):
+    """In file Excel `src` ra PDF `dst` đúng trang in (vùng in, khổ A4, ảnh chữ ký + mộc). Máy Windows có Excel: nhờ Excel in
+    (giống hệt bấm Save as PDF). Không có Excel: thử LibreOffice. Ném ValueError (tiếng Việt) nếu máy không có cách nào."""
+    src, dst = os.path.abspath(src), os.path.abspath(dst)
+    with contextlib.suppress(OSError):
+        os.remove(dst)  # file PDF cũ (có thể đang mở) không làm tưởng nhầm là đã in xong
+    errs = []
+    if os.name == "nt":
+        ps = ("$ErrorActionPreference='Stop'; $x=New-Object -ComObject Excel.Application; $x.Visible=$false; $x.DisplayAlerts=$false; "
+              "try { $wb=$x.Workbooks.Open($env:HT_PDF_SRC, 0, $true); $wb.ExportAsFixedFormat(0, $env:HT_PDF_DST); $wb.Close($false) } "
+              "finally { $x.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($x) }")
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                               env=dict(os.environ, HT_PDF_SRC=src, HT_PDF_DST=dst), capture_output=True, text=True, timeout=180,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if os.path.isfile(dst):
+                return dst
+            errs.append((r.stderr or r.stdout or "").strip()[:300])
+        except Exception as e:  # noqa: BLE001
+            errs.append(str(e))
+    office = shutil.which("soffice") or shutil.which("libreoffice")
+    if not office and os.name == "nt":
+        for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
+            cand = os.path.join(base, "LibreOffice", "program", "soffice.exe")
+            if base and os.path.isfile(cand):
+                office = cand
+                break
+    if office:
+        out_dir = tempfile.mkdtemp(prefix="ht_pdf_")
+        try:
+            subprocess.run([office, "--headless", "--convert-to", "pdf", "--outdir", out_dir, src], capture_output=True, timeout=180,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            made = os.path.join(out_dir, os.path.splitext(os.path.basename(src))[0] + ".pdf")
+            if os.path.isfile(made):
+                shutil.move(made, dst)
+                return dst
+            errs.append("LibreOffice không tạo được PDF.")
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
+    if errs:
+        log_soft_error("Không in được PDF: " + " | ".join(e for e in errs if e))
+    raise ValueError("Không tạo được file PDF: máy này cần có Microsoft Excel (hoặc LibreOffice) để in Invoice ra PDF. "
+                     f"File Excel vẫn đã xuất: {os.path.basename(src)}. Nếu file PDF cũ đang mở, đóng nó rồi xuất lại.")
 
 
 def lot_tokhai_check(store, rec, paths, tol=0.0, paste_text=None):

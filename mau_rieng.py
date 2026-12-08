@@ -27,6 +27,7 @@ TOKENS = [
     ("sl_kien", "Số lượng mỗi kiện (định mức chung của lô, dùng trong công thức tổng kiện)"),
     ("so_po_dong", "Số PO của một dòng 'Số ĐĐH' (dòng chứa ô này được nhân lên cho mỗi PO của lô: 1 PO ra 1 dòng, 2 PO ra 2 dòng)"),
     ("ngay_po_dong", "Ngày PO của dòng 'Số ĐĐH' đó (dd/mm/yyyy; đi cùng {{so_po_dong}})"),
+    ("chu_ky_moc", "Chữ ký + mộc công ty (ảnh chọn ở Cài đặt; chỉ file Excel, đặt ở ô/ô gộp nơi ký)"),
     ("po_dd", "Ngày của ngày PO (2 số)"), ("po_mm", "Tháng của ngày PO (2 số)"), ("po_yyyy", "Năm của ngày PO"), ("tong_tri_gia_phay", "Tổng trị giá dạng 22,534,720"),
 ]
 ITEM_TOKENS = [
