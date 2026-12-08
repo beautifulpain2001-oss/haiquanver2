@@ -148,6 +148,31 @@ def pytest_report_header(config):
     return f"app: {os.path.join(APP_DIR, 'hongthien_desktop_app.py')}"
 
 
+def destroy_windows(app):
+    """Chờ việc nền xong rồi hủy hẳn mọi cửa sổ còn lại (close() thôi chỉ ẩn, cửa sổ vẫn sống)."""
+    from PySide6.QtCore import QEvent
+    from ui_qt import widgets
+    widgets.wait_jobs(15000)
+    app.processEvents()
+    for w in app.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def _dispose_qt_windows(request):
+    """Sau mỗi test giao diện: hủy cửa sổ của test đó. Trước đây cửa sổ cũ sống tới hết phiên, mỗi test sau phải
+    dựng lại kiểu chữ/màu cho cả trăm cửa sổ cũ nên test giao diện chậm dần (cả bộ ~38 phút trên GitHub)."""
+    yield
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    app = sys.modules["PySide6.QtWidgets"].QApplication.instance()
+    if app is not None and app.topLevelWidgets():
+        destroy_windows(app)
+
+
 @pytest.fixture(scope="session")
 def qapp():
     """Một QApplication cho cả phiên kiểm thử, giữ tham chiếu tới hết phiên: để Python tự hủy giữa chừng sẽ làm Qt sập khi thoát."""
