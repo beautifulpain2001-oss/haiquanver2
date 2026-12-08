@@ -1263,7 +1263,7 @@ class InfoStep(QWidget):
 
 
 # --------------------------------------------------------------------------- ④ xuất & lưu
-EXPORTS = [("VAT", "Hóa đơn VAT (Bkav)"), ("PKL", "Invoice / Packing List"), ("PXK", "Phiếu xuất kho (Bkav)"),
+EXPORTS = [("VAT", "Hóa đơn VAT (Bkav)"), ("PKL", "Invoice / Packing List"), ("PXK", "Phiếu xuất kho (Bkav)"), ("PKLPDF", "📄 Invoice PDF (chữ ký + mộc)"),
            ("DNTT", "Đề nghị thanh toán"), ("PLX", "Phụ lục X"), ("BBGH", "Biên bản bàn giao"), ("PO", "Đơn đặt hàng (PO)"), ("BDC", "Bảng đối chiếu hàng hóa"), ("DCCN", "Đối chiếu công nợ"),
            ("SC", "Sale Contract 销售合同"), ("M22", "Mẫu số 22 (nhập khẩu tại chỗ)"), ("BKLS", "Bảng kê lâm sản (pallet)"), ("BEST", "Mẫu riêng của Best")]
 
@@ -1389,7 +1389,7 @@ class ExportStep(QWidget):
             for doc in need:
                 lack.setdefault(doc, []).append(label)
         for mode, b in list(self.btns.items()) + list(self.rieng_btns.items()):
-            miss = lack.get(self.lot.core.lot_mode_label(mode)) or []
+            miss = lack.get(self.lot.core.lot_mode_label("PKL" if mode == "PKLPDF" else mode)) or []
             b.setProperty("warn", bool(miss))
             b.setToolTip(("⚠ Còn thiếu: " + ", ".join(miss) + ". Xuất vẫn được nhưng chứng từ chưa hoàn chỉnh.") if miss else "")
             b.style().unpolish(b)

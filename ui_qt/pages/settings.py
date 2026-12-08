@@ -1,8 +1,9 @@
 """Trang Cài đặt: thư mục dữ liệu, OCR, công ty, học dữ liệu khách."""
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea,
+    QAbstractItemView, QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea,
     QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -56,6 +57,58 @@ class SettingsPage(_Page):
         self.company_msg.setObjectName("hint")
         self.company_msg.setWordWrap(True)
         lay.addWidget(self.company_msg)
+
+        sbox = QGroupBox("Chữ ký và mộc công ty cuối Invoice")
+        sl = QVBoxLayout(sbox)
+        sh = QLabel("Chọn file ảnh mộc và ảnh chữ ký có sẵn trên máy (PNG hoặc JPG, chụp/scan trên nền giấy trắng). Ảnh chỉ chép vào "
+                    "thư mục dữ liệu của phần mềm (_HE_THONG\\chu_ky_moc), không gửi đi đâu. Khi xuất, Invoice của mọi khách có ảnh ngay dưới "
+                    "dòng tên công ty ở cuối trang: mộc bên trái đè lên đầu chữ ký. Nền trắng của ảnh tự thành trong suốt. "
+                    "Mẫu riêng ở Kho mẫu: gõ ô {{chu_ky_moc}} vào chỗ muốn đặt ảnh.")
+        sh.setObjectName("hint")
+        sh.setWordWrap(True)
+        sl.addWidget(sh)
+        self.sig_on = QCheckBox("Chèn chữ ký + mộc vào cuối Invoice khi xuất")
+        self.sig_on.toggled.connect(self.save_sig_on)
+        sl.addWidget(self.sig_on)
+        self.sig_ten = QCheckBox("Ảnh đã có sẵn tên công ty: bỏ dòng tên công ty in sẵn ở cuối Invoice, ảnh thay vào chỗ đó")
+        self.sig_ten.toggled.connect(self.save_sig_ten)
+        sl.addWidget(self.sig_ten)
+        self.sig_prev = {}
+        for kind, label in (("moc", "Mộc công ty"), ("ky", "Chữ ký")):
+            r = QHBoxLayout()
+            name = QLabel(label + ":")
+            name.setMinimumWidth(110)
+            prev = QLabel("(chưa chọn)")
+            prev.setFixedSize(150, 90)
+            prev.setAlignment(Qt.AlignCenter)
+            prev.setStyleSheet("border: 1px dashed #b8b8b8; background: white;")
+            self.sig_prev[kind] = prev
+            pick = QPushButton("🖼  Chọn ảnh trên máy…")
+            pick.clicked.connect(lambda _=False, k=kind: self.pick_sig(k))
+            clr = QPushButton("🗑  Bỏ ảnh")
+            clr.setObjectName("sec")
+            clr.clicked.connect(lambda _=False, k=kind: self.clear_sig(k))
+            r.addWidget(name)
+            r.addWidget(prev)
+            r.addWidget(pick)
+            r.addWidget(clr)
+            r.addStretch(1)
+            sl.addLayout(r)
+        hr = QHBoxLayout()
+        hr.addWidget(QLabel("Chiều cao mộc khi in (cm):"))
+        self.sig_cao = QDoubleSpinBox()
+        self.sig_cao.setRange(1.0, 8.0)
+        self.sig_cao.setSingleStep(0.5)
+        self.sig_cao.setDecimals(1)
+        self.sig_cao.editingFinished.connect(self.save_sig_cao)
+        hr.addWidget(self.sig_cao)
+        hr.addStretch(1)
+        sl.addLayout(hr)
+        self.sig_msg = QLabel("")
+        self.sig_msg.setObjectName("hint")
+        self.sig_msg.setWordWrap(True)
+        sl.addWidget(self.sig_msg)
+        lay.addWidget(sbox)
 
         vbox = QGroupBox("Lái xe và biển số xe")
         vl = QVBoxLayout(vbox)
@@ -222,6 +275,7 @@ class SettingsPage(_Page):
         lay.addStretch(1)
         self.load_company()
         self.load_vehicles()
+        self.load_sig()
         self.refresh()
 
     # --- thông tin công ty
@@ -243,6 +297,59 @@ class SettingsPage(_Page):
             return
         self.company_msg.setText("✅  Đã lưu thông tin công ty. Các chứng từ xuất từ giờ sẽ dùng thông tin này.")
         self.company_changed.emit()
+
+    # --- chữ ký + mộc cuối Invoice
+    def load_sig(self):
+        info = self.store.signature_info()
+        self.sig_on.blockSignals(True)
+        self.sig_on.setChecked(info["on"])
+        self.sig_on.blockSignals(False)
+        self.sig_ten.blockSignals(True)
+        self.sig_ten.setChecked(info["thay_ten"])
+        self.sig_ten.blockSignals(False)
+        self.sig_cao.setValue(info["cao_cm"])
+        for kind, prev in self.sig_prev.items():
+            pm = QPixmap(info[kind]) if info[kind] else QPixmap()
+            if pm.isNull():
+                prev.setPixmap(QPixmap())
+                prev.setText("(chưa chọn)")
+            else:
+                prev.setPixmap(pm.scaled(prev.width() - 6, prev.height() - 6, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        return info
+
+    def pick_sig(self, kind):
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn ảnh " + ("mộc công ty" if kind == "moc" else "chữ ký"), "",
+                                              "Ảnh (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")
+        if not path:
+            return
+        try:
+            self.store.set_signature_image(kind, path)
+        except (ValueError, OSError) as e:
+            widgets.warn(self, "Chưa lưu được ảnh", str(e))
+            return
+        info = self.load_sig()
+        self.sig_msg.setText("✅  Đã lưu ảnh. " + ("Invoice xuất từ giờ sẽ có chữ ký + mộc ở cuối." if info["on"]
+                                                  else "Đang tắt: đánh dấu ô bên trên để chèn vào Invoice."))
+
+    def clear_sig(self, kind):
+        self.store.clear_signature_image(kind)
+        self.load_sig()
+        self.sig_msg.setText("Đã bỏ ảnh " + ("mộc." if kind == "moc" else "chữ ký."))
+
+    def save_sig_on(self, on):
+        info = self.store.set_signature_opts(on=on)
+        if on and not (info["moc"] or info["ky"]):
+            self.sig_msg.setText("Đã bật, nhưng chưa có ảnh nào: bấm “Chọn ảnh trên máy…”.")
+        else:
+            self.sig_msg.setText("✅  Đã bật chèn chữ ký + mộc." if on else "Đã tắt: Invoice xuất ra không có chữ ký + mộc.")
+
+    def save_sig_ten(self, on):
+        self.store.set_signature_opts(thay_ten=on)
+        self.sig_msg.setText("✅  Invoice xuất ra sẽ không in dòng tên công ty, ảnh thay vào chỗ đó." if on else "Invoice vẫn in dòng tên công ty, ảnh nằm ngay dưới.")
+
+    def save_sig_cao(self):
+        self.store.set_signature_opts(cao_cm=self.sig_cao.value())
+        self.sig_msg.setText(f"✅  Mộc in cao {self.sig_cao.value():g} cm.")
 
     # --- cặp lái xe + biển số
     def add_vehicle_row(self, driver="", xe=""):
