@@ -8794,10 +8794,6 @@ def parse_erp_po_rows(text):
     return rows
 
 
-_PCS_ROW = re.compile(
-    r"(?P<code>(?<![A-Za-z0-9])\d[A-Z0-9]{9,}(?![A-Za-z0-9]))(?P<mid>.{0,220}?)(?P<qty>(?<![\d,.])\d[\d,]*)\s*(?P<unit>PCS|EA|PC|SET)\s*(?P<amt>\d[\d,]*\.\d{2})(?P<tail>[^\n]*)",
-    re.S | re.I,
-)
 
 
 _KIND_CN = (("纸滑板", "SLIP"), ("滑板", "SLIP"), ("纸筒", "ONG"), ("纸管", "ONG"), ("纸护角", "NEP"), ("护角", "NEP"), ("纸箱", "THUNG"), ("纸盖", "NAP"))
@@ -9072,30 +9068,79 @@ def find_po_after_label(text):
     return m.group(1) if m else ""
 
 
+_PCS_CODE = re.compile(r"(?<![A-Za-z0-9])\d[A-Z0-9]{9,}(?![A-Za-z0-9])")
+_PCS_QTY_UNIT = re.compile(r"(?<![\d,.])(?P<qty>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>[^\W\d_]{1,8})")
+_PCS_STD_UNIT = re.compile(r"(?:PCS|EA|PC|SET)", re.I)
+
+
+def _pcs_number_candidates(rest):
+    """Mọi số dạng 1,234.00 / 12,300.0000 bắt đầu ở bất kỳ vị trí nào (số dính liền nhau như '12,300.000030,750,000.00')."""
+    out = []
+    for i, ch in enumerate(rest):
+        if not ch.isdigit():
+            continue
+        for dec in (4, 2):
+            m = re.match(r"\d{1,3}(?:,\d{3})*\.\d{%d}" % dec, rest[i:])
+            if m:
+                out.append((float(m.group(0).replace(",", "")), dec))
+    return out
+
+
+def _pcs_price_amount(qty, rest):
+    """Tìm (đơn giá, thành tiền) trong phần sau ĐVT sao cho SL x đơn giá = thành tiền (lệch <= 1).
+    Đơn giá ghi 0 (hàng bù) thì giá = thành tiền / SL. Không tìm được trả None."""
+    cands = _pcs_number_candidates(rest)
+    best = None
+    for p, _ in cands:
+        if p <= 0:
+            continue
+        for a, _ in cands:
+            if a > 0 and abs(qty * p - a) <= 1 and (best is None or a > best[1]):
+                best = (p, a)
+    if best:
+        return best
+    if re.search(r"(?<![\d,])0\.0000|\.\d{2}0\.0000", rest):  # đơn giá 0.0000 đứng riêng hoặc dính sau thành tiền
+        amts = [v for v, dec in cands if dec == 2 and v > 0]
+        if amts:
+            a = max(amts)
+            return round(a / qty, 4), a
+    return None
+
+
 def parse_pcs_note_rows(text):
-    """PO kiểu 'Mã SP | Mô tả | SL PCS | Thành tiền | Ngày giao + Đơn giá' (VD Quang Ích). Mỗi dòng: mã, SL, thành tiền, ngày giao, đơn giá.
-    Ngày giao và đơn giá dính liền thành tiền, có thể ngược thứ tự ('27/11/202618,104.0000' hoặc '12,395.000011/11/2026'); PCS hoa hay thường.
-    Đơn giá ghi 0.0000 (hàng bù) thì lấy thành tiền / SL. Chỉ nhận dòng có SL x đơn giá = thành tiền. Trả [{code, qty, price, desc, ship}]."""
+    """PO kiểu 'Mã SP | Mô tả | SL ĐVT | Đơn giá | Thành tiền | Ngày giao' (VD Quang Ích). Mỗi dòng: mã, SL, đơn giá, ngày giao, ĐVT.
+    ĐVT bất kỳ (PCS, pcs, 支, 根, KG, M, cuộn...). Đơn giá, thành tiền, ngày giao có thể dính liền nhau theo thứ tự bất kỳ
+    ('27/11/202618,104.0000', '12,395.000011/11/2026', '12,300.000030,750,000.00'). Đơn giá 0.0000 (hàng bù) thì lấy
+    thành tiền / SL. Chỉ nhận dòng có SL x đơn giá = thành tiền; ĐVT khác PCS/EA/PC/SET phải có ngày giao trên dòng.
+    Trả [{code, qty, price, desc, ship, unit}]."""
+    text = text or ""
+    codes = list(_PCS_CODE.finditer(text))
     rows = []
-    for m in _PCS_ROW.finditer(text or ""):
-        tail = m.group("tail")
-        d = re.search(r"\d{2}/\d{2}/\d{4}", tail)
-        ship = d.group(0) if d else ""
-        rest = tail.replace(ship, " ", 1) if ship else tail
-        pm = re.search(r"(?<![\d,.])\d{1,3}(?:,\d{3})*\.\d{2,4}|(?<![\d,.])\d+\.\d{2,4}", rest)
-        try:
-            qty, amt = (float(m.group(k).replace(",", "")) for k in ("qty", "amt"))
-            price = float(pm.group(0).replace(",", "")) if pm else 0.0
-        except ValueError:
-            continue
-        if qty <= 0 or amt <= 0:
-            continue
-        if price <= 0:
-            price = round(amt / qty, 4)  # PO ghi đơn giá 0 (hàng bù): giá = thành tiền / SL
-        if abs(qty * price - amt) > 1:
-            continue
-        rows.append({"code": m.group("code"), "qty": qty, "price": price, "ship": ship,
-                     "desc": re.sub(r"\s+", " ", re.sub(r"[^\x20-\x7E\u00C0-\u1EF9]", " ", m.group("mid"))).strip()})
+    for k, cm in enumerate(codes):
+        seg_end = codes[k + 1].start() if k + 1 < len(codes) else len(text)
+        seg = text[cm.end():min(seg_end, cm.end() + 260)]
+        for qm in _PCS_QTY_UNIT.finditer(seg):
+            unit = qm.group("unit")
+            line_end = seg.find("\n", qm.end())
+            tail = seg[qm.end():] if line_end < 0 else seg[qm.end():line_end]
+            d = re.search(r"\d{2}/\d{2}/\d{4}", tail)
+            ship = d.group(0) if d else ""
+            if not ship and not _PCS_STD_UNIT.fullmatch(unit):
+                continue
+            try:
+                qty = float(qm.group("qty").replace(",", ""))
+            except ValueError:
+                continue
+            if qty <= 0:
+                continue
+            rest = tail.replace(ship, " ", 1) if ship else tail
+            pa = _pcs_price_amount(qty, rest)
+            if not pa:
+                continue
+            mid = seg[:qm.start()]
+            rows.append({"code": cm.group(0), "qty": qty, "price": pa[0], "ship": ship, "unit": unit,
+                         "desc": re.sub(r"\s+", " ", re.sub(r"[^\x20-\x7E\u00C0-\u1EF9]", " ", mid)).strip()})
+            break
     return rows
 
 
