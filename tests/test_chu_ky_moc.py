@@ -120,3 +120,25 @@ def test_replace_company_name_line_when_image_has_name(store, seed, tmp_path):
     bottom = [c for row in ws.iter_rows() for c in row if c.value == app.HT_NAME]
     assert [c.row for c in bottom] == [4] or all(c.row < 10 for c in bottom)  # chỉ còn tên ở phần đầu (người xuất khẩu)
     assert len(ws._images) == 1
+
+
+def test_single_combined_image_only_one_picture_centered_under_name(store, seed, tmp_path):
+    """Huy chỉ có 1 ảnh gộp chữ ký + mộc (đã kèm tên công ty): chọn vào ô mộc, để trống ô chữ ký -> đúng 1 ảnh."""
+    store.set_signature_image("moc", _img(tmp_path / "gop.png", "red", (600, 300)))
+    assert store.signature_info()["ky"] == ""
+    ws = openpyxl.load_workbook(app.lot_export(store, seed["tesa"], "PKL")["path"]).worksheets[0]
+    assert len(ws._images) == 1
+    name_row = max(c.row for row in ws.iter_rows() for c in row if c.value == app.HT_NAME)
+    assert ws._images[0].anchor._from.row + 1 > name_row  # mặc định: nằm dưới dòng tên
+
+
+def test_thay_ten_puts_image_on_name_row_and_clears_name(store, seed, tmp_path):
+    store.set_signature_image("moc", _img(tmp_path / "gop.png", "red", (600, 300)))
+    before = openpyxl.load_workbook(app.lot_export(store, seed["tesa"], "PKL")["path"]).worksheets[0]
+    name_row = max(c.row for row in before.iter_rows() for c in row if c.value == app.HT_NAME)
+    store.set_signature_opts(thay_ten=True)
+    ws = openpyxl.load_workbook(app.lot_export(store, seed["tesa"], "PKL")["path"]).worksheets[0]
+    assert ws.cell(row=name_row, column=1).value is None
+    assert not [c for row in ws.iter_rows(min_row=name_row) for c in row if c.value == app.HT_NAME]  # không còn tên in sẵn ở cuối
+    assert ws._images[0].anchor._from.row + 1 == name_row  # ảnh bắt đầu đúng dòng tên
+    assert store.signature_info()["thay_ten"] is True
