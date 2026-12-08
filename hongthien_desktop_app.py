@@ -1667,9 +1667,25 @@ class DedicatedDataStore:
         for it in self.items_for_customer(key) or []:
             div, kg = self._dm_effective(key, it)
             lech = abs(div - float(it.get("div") or 0)) > 1e-9 or abs(kg - float(it.get("kg") or 0)) > 1e-9
+            hq, rieng = self.dinh_muc_ten_hq(key, it)
             rows.append({"code": str(it.get("code") or ""), "name": str(it.get("name") or ""), "unit": str(it.get("unit") or PROFILES[key].get("unit") or ""),
-                         "div": div, "kg": kg, "khoa": bool(it.get("khoa")), "lech": lech})
+                         "div": div, "kg": kg, "khoa": bool(it.get("khoa")), "lech": lech, "ten_hq": hq, "ten_hq_rieng": rieng})
         return rows
+
+    @staticmethod
+    def _dm_ten_hq_mac_dinh(key, it):
+        """Tên Invoice / khai hải quan mặc định của một mặt hàng trong danh mục (khi chưa sửa riêng): bảng tên chuẩn Tesa > tên HQ của danh mục > tên hàng."""
+        if key == "tesa":
+            hq_std, _hd = tesa_names_for(it.get("code"))
+            if hq_std:
+                return hq_std
+        return re.sub(r"\s+", " ", str(it.get("ten_hq") or it.get("name") or "")).strip()
+
+    def dinh_muc_ten_hq(self, key, it):
+        """(tên đang in ở Invoice và dùng khai tờ khai, có phải tên riêng đã sửa/học không) của một mặt hàng trong danh mục khách.
+        Tên riêng = tên khai báo đã học từ tờ khai (bước ⑤) hoặc sửa ở bảng kg & kiện; lúc xuất nó thắng mọi tên khác."""
+        own = self.ten_khai_bao_for(key, {"ma_sp": it.get("code"), "ten_sp": it.get("name")})
+        return (own, True) if own else (self._dm_ten_hq_mac_dinh(key, it), False)
 
     def dinh_muc_bi(self, key):
         """Bì cộng thêm mỗi dòng (kg) của khách: cả bì = tịnh + bì."""
@@ -1748,8 +1764,9 @@ class DedicatedDataStore:
             if k in seen:
                 raise ValueError(f"Dòng {i}: mã {code or name} bị trùng trong bảng.")
             seen.add(k)
+            hq = r.get("ten_hq")
             clean.append({"code": code, "name": name, "unit": str(r.get("unit") or "").strip(), "div": div, "kg": kg, "khoa": bool(r.get("khoa")),
-                          "_orig": r.get("_orig")})
+                          "_orig": r.get("_orig"), "ten_hq": None if hq is None else re.sub(r"\s+", " ", str(hq)).strip()})
         if bi is not None and str(bi).strip() != "":
             try:
                 bi_v = float(str(bi).replace(",", "."))
@@ -1773,6 +1790,7 @@ class DedicatedDataStore:
             else:
                 is_new = False
             eff = self._dm_effective(key, hit)
+            hq_cu = None if is_new else self.dinh_muc_ten_hq(key, hit)[0]
             changed = (abs(eff[0] - r["div"]) > 1e-9 or abs(eff[1] - r["kg"]) > 1e-9 or str(hit.get("unit") or "") != r["unit"]
                        or bool(hit.get("khoa")) != r["khoa"] or hit.get("name") != r["name"] or str(hit.get("code") or "") != r["code"]
                        or abs(float(hit.get("div") or 0) - r["div"]) > 1e-9 or abs(float(hit.get("kg") or 0) - r["kg"]) > 1e-9)
@@ -1788,6 +1806,16 @@ class DedicatedDataStore:
             else:
                 hit.pop("khoa", None)
             keep.append(hit)
+            if r["ten_hq"] is not None and r["ten_hq"] != (hq_cu if hq_cu is not None else self.dinh_muc_ten_hq(key, hit)[0]):
+                # sửa tên Invoice / tờ khai: ghi vào tên khai báo riêng của khách (thắng bảng tên chuẩn và tên danh mục lúc xuất);
+                # để trống hoặc ghi đúng tên mặc định = bỏ tên riêng
+                mem = self.ten_khai_bao.setdefault(key, {})
+                k_tkb = self._tkb_key({"ma_sp": hit.get("code"), "ten_sp": hit.get("name")})
+                if r["ten_hq"] and r["ten_hq"] != self._dm_ten_hq_mac_dinh(key, hit):
+                    mem[k_tkb] = r["ten_hq"]
+                else:
+                    mem.pop(k_tkb, None)
+                res["sua"] += 0 if (is_new or changed) else 1
             if changed or is_new:
                 touched.append(hit)
                 res["sua"] += 0 if is_new else 1

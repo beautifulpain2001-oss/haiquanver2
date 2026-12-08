@@ -9,10 +9,14 @@ from PySide6.QtWidgets import (
 
 from . import widgets
 
-COLS = [("code", "Mã hàng"), ("name", "Tên hàng hóa & quy cách"), ("unit", "ĐVT"), ("div", "SL/kiện"), ("kg", "kg/chiếc"), ("khoa", "🔒 Khóa (sửa tay)")]
+COLS = [("code", "Mã hàng"), ("name", "Tên hàng hóa (HĐ VAT, PXK Bkav)"), ("ten_hq", "Tên Invoice & tờ khai HQ"), ("unit", "ĐVT"), ("div", "SL/kiện"), ("kg", "kg/chiếc"), ("khoa", "🔒 Khóa (sửa tay)")]
 NUM = ("div", "kg")
 DOI = QColor("#FEF3C7")   # ô vừa đổi, chưa lưu
 LECH = QColor("#FEE2E2")  # các nơi lưu đang ghi số khác nhau: lưu bảng là đồng bộ lại
+MAC_DINH = QColor("#6B7280")  # tên Invoice/HQ chưa sửa riêng: đang dùng tên mặc định
+TIP_HQ = ("Tên in ở Invoice / Packing list và dùng để so tờ khai hải quan (bước ⑤). Chữ xám = chưa có tên riêng, đang dùng tên mặc định "
+          "(Tesa: bảng tên hải quan chuẩn; khách khác: tên trong danh mục). Sửa ô này rồi Lưu thì tên mới thắng khi xuất; xóa trống = quay về tên mặc định. "
+          "Khách ghi mã trước tên trên Invoice thì mã vẫn được thêm tự động.")
 
 
 def _fmt(v):
@@ -32,11 +36,12 @@ class DinhMucDialog(QDialog):
         self.core, self.store = core, store
         self.key, self.rows, self.dirty, self._filling = None, [], False, False
         self.setWindowTitle("Kg & kiện theo khách")
-        self.resize(1100, 720)
+        self.resize(1360, 720)
         lay = QVBoxLayout(self)
         hint = QLabel("Bảng chuẩn của từng khách: số ở đây được dùng khi đọc PO, tra mặt hàng và xuất chứng từ. Sửa trực tiếp trong ô rồi bấm Lưu. "
                       "Ô nào bạn sửa tay thì dòng đó được 🔒 khóa: học Invoice hay ERP sau này không ghi đè. "
-                      "“Nạp Invoice đúng” đọc SL/kiện từ công thức cột Số kiện (=ROUNDUP(F14/300,0) → 300), không chia ngược.")
+                      "“Nạp Invoice đúng” đọc SL/kiện từ công thức cột Số kiện (=ROUNDUP(F14/300,0) → 300), không chia ngược. "
+                      "Cột “Tên Invoice & tờ khai HQ” là tên in ở Invoice và khai hải quan; chữ xám = đang dùng tên mặc định.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -71,6 +76,8 @@ class DinhMucDialog(QDialog):
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeaderItem(2).setToolTip(TIP_HQ)
         self.table.itemChanged.connect(self.on_cell)
         lay.addWidget(self.table, 1)
         self.msg = QLabel("")
@@ -149,6 +156,10 @@ class DinhMucDialog(QDialog):
                     cell = QTableWidgetItem(_fmt(row.get(f)) if f in NUM else str(row.get(f) or ""))
                     if f in NUM:
                         cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    if f == "ten_hq":
+                        cell.setToolTip(TIP_HQ)
+                        if not row.get("ten_hq_rieng") and f not in row.get("_doi", ()):
+                            cell.setForeground(QBrush(MAC_DINH))
                     if f in row.get("_doi", ()):
                         cell.setBackground(QBrush(DOI))
                     elif row.get("lech") and f in NUM:
@@ -161,7 +172,7 @@ class DinhMucDialog(QDialog):
     def apply_filter(self, _t=None):
         q = self.search.text().strip().lower()
         for r, row in enumerate(self.rows):
-            self.table.setRowHidden(r, bool(q) and q not in f"{row.get('code', '')} {row.get('name', '')}".lower())
+            self.table.setRowHidden(r, bool(q) and q not in f"{row.get('code', '')} {row.get('name', '')} {row.get('ten_hq', '')}".lower())
 
     def say(self, text, ok):
         self.msg.setText(text)
@@ -199,7 +210,7 @@ class DinhMucDialog(QDialog):
         self._set_dirty()
 
     def add_row(self):
-        self.rows.append({"code": "", "name": "", "unit": "", "div": 0, "kg": 0, "khoa": True, "_orig": None, "_doi": {"code", "name"}})
+        self.rows.append({"code": "", "name": "", "ten_hq": "", "unit": "", "div": 0, "kg": 0, "khoa": True, "_orig": None, "_doi": {"code", "name"}})
         self.search.clear()
         self.fill()
         self.table.scrollToBottom()
