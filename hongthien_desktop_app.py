@@ -1775,6 +1775,9 @@ class DedicatedDataStore:
             hq, rieng = self.dinh_muc_ten_hq(key, it)
             rows.append({"code": str(it.get("code") or ""), "name": str(it.get("name") or ""), "unit": str(it.get("unit") or PROFILES[key].get("unit") or ""),
                          "div": div, "kg": kg, "khoa": bool(it.get("khoa")), "lech": lech, "ten_hq": hq, "ten_hq_rieng": rieng})
+        for _ma, lines in dinh_muc_trung_ma(rows):  # danh mục có 2+ dòng cùng mã: đánh dấu để bảng tô và báo dòng nào
+            for n in lines:
+                rows[n - 1]["trung"] = lines
         return rows
 
     @staticmethod
@@ -1851,7 +1854,7 @@ class DedicatedDataStore:
             raise ValueError("Khách này không có danh mục mã hàng để quản lý kg & kiện.")
         if key not in ("kodi", "tesa"):
             lst = self.custom_items.setdefault(key, lst)
-        clean, seen = [], set()
+        clean = []
         for i, r in enumerate(rows or [], 1):
             name, code = re.sub(r"\s+", " ", str(r.get("name") or "")).strip(), str(r.get("code") or "").strip()
             if not name and not code:
@@ -1865,13 +1868,19 @@ class DedicatedDataStore:
                 raise ValueError(f"Dòng {i} ({code or name}): SL/kiện và kg/chiếc phải là số.")
             if div < 0 or kg < 0:
                 raise ValueError(f"Dòng {i} ({code or name}): SL/kiện và kg/chiếc không được âm.")
-            k = code or "ten:" + clean_str(name)
-            if k in seen:
-                raise ValueError(f"Dòng {i}: mã {code or name} bị trùng trong bảng.")
-            seen.add(k)
             hq = r.get("ten_hq")
             clean.append({"code": code, "name": name, "unit": str(r.get("unit") or "").strip(), "div": div, "kg": kg, "khoa": bool(r.get("khoa")),
-                          "_orig": r.get("_orig"), "ten_hq": None if hq is None else re.sub(r"\s+", " ", str(hq)).strip()})
+                          "_orig": r.get("_orig"), "ten_hq": None if hq is None else re.sub(r"\s+", " ", str(hq)).strip(), "_dong": i,
+                          "_doi": r.get("_doi")})
+        bo = set()  # dòng lặp y hệt (cùng mã, tên, ĐVT, số): bỏ bản lặp, không hỏi
+        for ma, lines in dinh_muc_trung_ma(rows):
+            grp = [x for x in clean if x["_dong"] in lines]
+            sig = {(clean_str(x["name"]), x["unit"].lower(), round(x["div"], 9), round(x["kg"], 9)) for x in grp}
+            if len(sig) > 1:
+                raise DinhMucTrungMa(ma, grp)
+            giu = _dm_dong_giu(grp)
+            bo |= {x["_dong"] for x in grp if x is not giu}
+        clean = [x for x in clean if x["_dong"] not in bo]
         if bi is not None and str(bi).strip() != "":
             try:
                 bi_v = float(str(bi).replace(",", "."))
@@ -8563,6 +8572,60 @@ def merge_learned_items(existing, new):
     return out, added, filled
 
 
+def _dm_dong_giu(grp):
+    """Trong các dòng cùng mã của bảng kg & kiện, dòng nên giữ: dòng đã khóa (sửa tay) > dòng vừa sửa trong bảng > dòng đứng trước."""
+    return (next((x for x in grp if x.get("khoa") and x.get("_doi")), None) or next((x for x in grp if x.get("khoa")), None)
+            or next((x for x in grp if x.get("_doi")), None) or grp[0])
+
+
+def dinh_muc_trung_ma(rows):
+    """Các mã có từ 2 dòng trở lên trong bảng kg & kiện: [(mã hoặc tên, [số dòng, đếm từ 1])]. So đúng cả chuỗi mã, nên biến thể
+    (38*5*315*150g-ko-in) không trùng 38*5*315*150g; dòng không mã thì so theo tên."""
+    by = {}
+    for i, r in enumerate(rows or [], 1):
+        name, code = re.sub(r"\s+", " ", str(r.get("name") or "")).strip(), str(r.get("code") or "").strip()
+        if name or code:
+            by.setdefault(re.sub(r"\s+", "", code).lower() or "ten:" + clean_str(name), (code or name, []))[1].append(i)
+    return [(ma, lines) for ma, lines in by.values() if len(lines) > 1]
+
+
+def dinh_muc_ra_soat(store):
+    """Rà soát MỌI khách có danh mục: [(mã khách, mã, [dòng], [(tên, SL/kiện, kg, khóa)], [mã biến thể chỉ khác -ko/ký tự phụ])]. Chỉ đọc, không sửa."""
+    out = []
+    for key, label in store.dinh_muc_customers():
+        rows = store.dinh_muc_rows(key)
+        for ma, lines in dinh_muc_trung_ma(rows):
+            out.append((key, ma, lines, [(rows[n - 1]["name"], rows[n - 1]["div"], rows[n - 1]["kg"], rows[n - 1]["khoa"]) for n in lines], []))
+        base = {}
+        for r in rows:
+            c = str(r.get("code") or "").strip()
+            if c:
+                base.setdefault(re.sub(r"[^a-z0-9*x.]", "", re.sub(r"-?ko[-\w]*$", "", c.lower())), set()).add(c)
+        for _b, cs in base.items():
+            if len(cs) > 1:
+                out.append((key, "/".join(sorted(cs)), [], [], sorted(cs)))
+    return out
+
+
+class DinhMucTrungMa(ValueError):
+    """Bảng kg & kiện có 2+ dòng cùng mã mà khác tên/số: chưa lưu. `lines` = số dòng, `keep` = dòng nên giữ khi gộp."""
+
+    def __init__(self, code, grp):
+        self.code, self.lines = code, [x["_dong"] for x in grp]
+        self.keep = _dm_dong_giu(grp)["_dong"]
+        g = lambda v: f"{float(v or 0):g}"
+        self.chi_tiet = " và ".join(f"dòng {x['_dong']} ({x['name']}; {g(x['div'])}/kiện; {g(x['kg'])} kg/chiếc" + ("; đã khóa" if x.get("khoa") else "") + ")"
+                                    for x in grp)
+        super().__init__(f"Mã {code} bị trùng, có {len(grp)} dòng trong bảng: {self.chi_tiet}. Một mã chỉ được một dòng: xóa dòng thừa "
+                         f"(chọn dòng → Xóa dòng) hoặc sửa lại mã, rồi Lưu.")
+
+
+def dinh_muc_gop_trung(rows, err):
+    """Gộp các dòng trùng mã theo lỗi `err` (DinhMucTrungMa): giữ dòng err.keep, bỏ các dòng còn lại cùng mã. Trả danh sách dòng mới."""
+    bo = set(err.lines) - {err.keep}
+    return [r for i, r in enumerate(rows, 1) if i not in bo]
+
+
 def dinh_muc_ap_invoice(rows, inv):
     """Áp số trên Invoice đúng (`inv` từ dinh_muc_tu_invoice) vào bảng kg & kiện `rows` (sửa trực tiếp): dòng chưa khóa thì lấy SL/kiện, kg/chiếc,
     ĐVT theo invoice; dòng đã khóa (sửa tay) giữ nguyên. Mã chỉ có trên invoice thì thêm dòng mới. Trả {"doi": [(mã, cột, cũ, mới)], "giu": [...], "them": [mã]}."""
@@ -8595,8 +8658,14 @@ def dinh_muc_ap_invoice(rows, inv):
                 r[f] = re.sub(r"\s+", " ", str(new)).strip() if f == "name" else new
                 r.setdefault("_doi", set()).add(f)
                 res["doi"].append((ma, f, old, new))
+    have_code = {str(r.get("code") or "").strip() for r in rows} - {""}
+    have_name = {clean_str(r.get("name")) for r in rows if r.get("name")}
     for k, v in inv.items():
         if k not in used and v.get("name"):
+            if (str(v.get("code") or "").strip() or None) in have_code or clean_str(v["name"]) in have_name:
+                continue  # mã / tên đã có dòng (VD Invoice ghi cả dòng có mã lẫn dòng chỉ có tên): không thêm dòng trùng
+            have_code.add(str(v.get("code") or "").strip())
+            have_name.add(clean_str(v["name"]))
             rows.append({"code": v.get("code", ""), "name": v["name"], "unit": v.get("unit", ""), "div": v.get("div") or 0, "kg": v.get("kg") or 0,
                          "khoa": False, "_doi": {"div", "kg", "unit"}, "_moi": True})
             res["them"].append(v.get("code") or v["name"])

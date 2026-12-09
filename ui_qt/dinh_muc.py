@@ -99,7 +99,11 @@ class DinhMucDialog(QDialog):
         close.clicked.connect(self.reject)
         self.save_btn = QPushButton("💾  Lưu bảng kg && kiện")
         self.save_btn.clicked.connect(self.save)
-        for b in (self.inv_btn, add, dele):
+        self.soat_btn = QPushButton("🔎  Rà soát trùng mã")
+        self.soat_btn.setObjectName("sec")
+        self.soat_btn.setToolTip("Rà mọi khách: mã có 2+ dòng, mã chỉ khác -ko / hoa thường / khoảng trắng.")
+        self.soat_btn.clicked.connect(self.ra_soat)
+        for b in (self.inv_btn, self.soat_btn, add, dele):
             bar.addWidget(b)
         bar.addStretch(1)
         bar.addWidget(close)
@@ -141,7 +145,9 @@ class DinhMucDialog(QDialog):
         self.fill()
         self._set_dirty(False)
         lech = sum(1 for r in self.rows if r.get("lech"))
-        self.say(f"{len(self.rows)} mã hàng." + (f" ⚠ {lech} mã đang lưu số khác nhau ở các nơi (ô tô đỏ): bấm Lưu để thống nhất theo số đang hiện." if lech else ""), None)
+        trung = self.core.dinh_muc_trung_ma(self.rows)
+        self.say(f"{len(self.rows)} mã hàng." + (f" ⚠ {lech} mã đang lưu số khác nhau ở các nơi (ô tô đỏ): bấm Lưu để thống nhất theo số đang hiện." if lech else "")
+                 + "".join(f" ⚠ Mã {ma} có {len(ds)} dòng (" + ", ".join(f"dòng {n}" for n in ds) + "): bấm Lưu để chọn gộp." for ma, ds in trung), None)
 
     def fill(self):
         self._filling = True
@@ -160,7 +166,10 @@ class DinhMucDialog(QDialog):
                         cell.setToolTip(TIP_HQ)
                         if not row.get("ten_hq_rieng") and f not in row.get("_doi", ()):
                             cell.setForeground(QBrush(MAC_DINH))
-                    if f in row.get("_doi", ()):
+                    if f == "code" and row.get("trung"):
+                        cell.setBackground(QBrush(LECH))
+                        cell.setToolTip("Mã này có ở " + ", ".join(f"dòng {n}" for n in row["trung"]) + ": một mã chỉ được một dòng. Bấm Lưu để gộp, hoặc xóa dòng thừa.")
+                    elif f in row.get("_doi", ()):
                         cell.setBackground(QBrush(DOI))
                     elif row.get("lech") and f in NUM:
                         cell.setBackground(QBrush(LECH))
@@ -230,6 +239,16 @@ class DinhMucDialog(QDialog):
         self.fill()
         self._set_dirty()
 
+    def ra_soat(self):
+        kq = self.core.dinh_muc_ra_soat(self.store)
+        if not kq:
+            self.say("✅ Rà soát mọi khách: không có mã trùng.", True)
+            return
+        lines = []
+        for key, ma, ds, det, bt in kq:
+            lines.append(f"{key}: {ma} — " + (", ".join(f"dòng {n}" for n in ds) + " (" + "; ".join(f"{d[1]:g}/kiện {d[2]:g}kg" for d in det) + ")" if ds else "biến thể: " + ", ".join(bt)))
+        self.say("⚠ " + " | ".join(lines), False)
+
     def load_invoice(self, paths=None):
         if not self.key:
             return
@@ -257,11 +276,20 @@ class DinhMucDialog(QDialog):
     def save(self):
         if not self.key:
             return
-        try:
-            res = self.store.set_dinh_muc(self.key, self.rows, self.bi.text() if self.bi.isEnabled() else None)
-        except ValueError as e:
-            widgets.warn(self, "Chưa lưu được", str(e))
-            return
+        while True:
+            try:
+                res = self.store.set_dinh_muc(self.key, self.rows, self.bi.text() if self.bi.isEnabled() else None)
+                break
+            except self.core.DinhMucTrungMa as e:  # 2 dòng cùng mã: hỏi gộp, giữ dòng đã khóa / vừa sửa / đứng trước
+                bo = [n for n in e.lines if n != e.keep]
+                if not widgets.ask(self, "Mã bị trùng", f"Mã {e.code} có {len(e.lines)} dòng: {e.chi_tiet}.\n\nGộp lại: giữ dòng {e.keep}, bỏ "
+                                   + ", ".join(f"dòng {n}" for n in bo) + "?\n(Chọn No để tự xóa hoặc sửa mã dòng thừa.)"):
+                    self.say(f"⚠ Chưa lưu: mã {e.code} có ở " + ", ".join(f"dòng {n}" for n in e.lines) + ". Xóa dòng thừa hoặc sửa mã rồi Lưu.", False)
+                    return
+                self.rows = self.core.dinh_muc_gop_trung(self.rows, e)
+            except ValueError as e:
+                widgets.warn(self, "Chưa lưu được", str(e))
+                return
         self.dirty = False
         self.load(self.key)
         self.say(f"✅ Đã lưu: sửa {res['sua']}, thêm {res['them']}, xóa {res['xoa']} mã. Từ giờ đọc PO, tra mặt hàng và xuất chứng từ dùng số này.", True)
