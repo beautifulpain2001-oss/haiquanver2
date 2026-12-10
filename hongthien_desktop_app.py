@@ -637,6 +637,16 @@ def strip_accents_upper(t):
     return without.replace("đ", "d").replace("Đ", "D").upper()
 
 
+def join_with_customer_name(prefix, name):
+    """'Về việc' / 'Lý do xuất' PXK = cụm chữ + tên khách. Nếu cụm chữ đã ghi sẵn tên khách (VD Able nhập cả
+    'xuất kho bán hàng cho CÔNG TY ... ABLE' ở hồ sơ) thì không nối tên lần nữa (lỗi lặp tên 09/12)."""
+    prefix, name = str(prefix or "").strip(), str(name or "").strip()
+    norm = lambda t: re.sub(r"\s+", " ", strip_accents_upper(t)).strip()
+    if name and norm(name) in norm(prefix):
+        return prefix
+    return f"{prefix} {name}".strip()
+
+
 def num_to_vn_words(num):
     if not num or num <= 0:
         return "Không đồng"
@@ -5813,8 +5823,8 @@ def build_pxk_bkav_sheet(wb, rec, sheet_name="PXK_BKAV"):
             13: ldd_code,
             14: dt_vn,
             15: HT_NAME,
-            16: f"{prof['veViec']} {prof['name']}".strip(),
-            17: f"{prof['lyDoXuat']} {prof['name']}".strip() if str(prof.get("lyDoXuat") or "").strip() else "Xuất chuyển kho",  # Anyone: 'Xuất chuyển kho cho <khách>'
+            16: join_with_customer_name(prof['veViec'], prof['name']),
+            17: join_with_customer_name(prof['lyDoXuat'], prof['name']) if str(prof.get("lyDoXuat") or "").strip() else "Xuất chuyển kho",  # Anyone: 'Xuất chuyển kho cho <khách>'
             18: drv,
             19: prof["carrier"],
             21: f"Ô tô tải:{xe}",
