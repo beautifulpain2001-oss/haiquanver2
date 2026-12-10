@@ -32,7 +32,7 @@ _RULES = [
     ("ngay_dai", re.compile(r"ngày\s+(?P<dd>\d{1,2})\s+tháng\s+(?P<mm>\d{1,2})\s+năm\s*\xa0?\s*(?P<yyyy>\d{4})", re.I), "Ngày tháng năm viết chữ"),
     ("thang_nam", re.compile(r"tháng\s+(?P<mm>\d{1,2})/(?P<yyyy>\d{4})", re.I), "Tháng/năm"),
     ("thang_nam_hoa", re.compile(r"(?P<yyyy>\d{4})年(?P<mm>\d{1,2})月"), "Năm/tháng chữ Hán"),
-    ("mst", re.compile(r"(?:MST|Mã số thuế)\s*[:：]?\s*[\xa0 ]*(?P<v>\d{10}(?:-\d{3})?)", re.I), "Mã số thuế"),
+    ("mst", re.compile(r"(?:MST|Mã số thuế)\s*(?:税号)?\s*[:：]?[\s\xa0]*(?P<v>\d{10}(?:-\d{3})?)(?!\d)", re.I), "Mã số thuế"),
     ("tien_chu", re.compile(r"(?P<v>[^\n]{12,}đồng)\s*$", re.I), "Số tiền viết bằng chữ"),
     ("so_cham", re.compile(r"(?<![\d.,])(?P<v>\d{1,3}(?:\.\d{3})+)(?![\d.,])"), "Số có dấu chấm ngăn nghìn"),
 ]
@@ -53,6 +53,16 @@ _TOTAL = ("TONG", "CONG")
 def _known(ctx):
     ctx = ctx or {}
     return ctx.get("seller") or {}, ctx.get("customer") or {}
+
+
+def _mst_token(v, ctx):
+    """MST của Hồng Thiên -> ben_ban_mst; mọi MST khác (của khách này hay khách mẫu gốc) -> khach_mst, để mẫu mượn không giữ MST khách cũ."""
+    seller, _c = _known(ctx)
+    return "ben_ban_mst" if str(v) == str(seller.get("mst") or "") else "khach_mst"
+
+
+_MST_LABEL = re.compile(r"(?:MST|MA SO THUE|税号)\W*$")
+_MST_ONLY = re.compile(r"^\s*(?P<v>\d{10}(?:-\d{3})?)\s*$")
 
 
 def _party_spans(text, ctx):
@@ -94,7 +104,7 @@ def text_candidates(text, ctx=None):
                     found.append({"start": m.start(g), "end": m.end(g), "token": tok, "why": why})
             elif name == "mst":
                 v = m.group("v")
-                token = "ben_ban_mst" if v == str(seller.get("mst") or "") else ("khach_mst" if v == str(cust.get("mst") or "") or True else "")
+                token = _mst_token(v, ctx)
                 found.append({"start": m.start("v"), "end": m.end("v"), "token": token, "why": why})
             elif name == "so_cham":
                 near = _UP(text[max(0, m.start() - 40):m.start()])
@@ -203,6 +213,13 @@ def detect_xlsx(data, ctx=None, sheet=None):
                     out.append({"id": f"{ws.title}!{_addr(c)}", "sheet": ws.title, "where": _addr(c), "text": _cell_text(v), "value": _cell_text(v), "token": "ngay",
                                 "kind": "cell", "why": "Ô ngày"})
                     continue
+                m = _MST_ONLY.match(_cell_text(v)) if isinstance(v, (str, int, float)) else None
+                if m:  # MST nằm ô riêng, nhãn "MST:" / "Mã số thuế:" ở ô bên trái cùng dòng (trước đây bỏ sót -> mẫu mượn giữ MST khách cũ)
+                    left = next((x.value for x in reversed(row[:c.column - row[0].column]) if x.value not in (None, "")), "")
+                    if isinstance(left, str) and _MST_LABEL.search(_UP(left)):
+                        out.append({"id": f"{ws.title}!{_addr(c)}", "sheet": ws.title, "where": _addr(c), "text": _cell_text(v), "value": m.group("v"),
+                                    "token": _mst_token(m.group("v"), ctx), "kind": "cell", "why": "Mã số thuế (ô cạnh nhãn MST)"})
+                        continue
                 if not isinstance(v, str) or mau_rieng._TOKEN.search(v) or v.startswith("="):
                     continue
                 for k, d in enumerate(text_candidates(v, ctx)):

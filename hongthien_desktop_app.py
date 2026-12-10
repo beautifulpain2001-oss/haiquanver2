@@ -8250,17 +8250,20 @@ def _learn_party_from_sheet(rows):
                 if below and "HONG THIEN" not in strip_accents_upper(below):
                     prof["name"] = below
                     addr = str((rows[i + 2][j] if i + 2 < len(rows) and j < len(rows[i + 2]) else "") or "").strip()
-                    if addr and not re.match(r"^PHUONG (TIEN|THUC)", strip_accents_upper(addr)):
+                    addr = re.sub(r"^\s*(?:地址|Đ[iị]a ch[iỉ]|Address)\s*[:：]\s*", "", addr, flags=re.I).strip()
+                    if addr and not re.match(r"^(PHUONG (TIEN|THUC)|MA SO THUE|MST)", strip_accents_upper(addr)):  # ô dưới tên là MST thì không phải địa chỉ
                         prof["addr"] = addr
             m = re.search(r"(BEN A|KHACH HANG|BEN MUA)[^:]*:\s*(.+)", u)
             if not prof.get("name") and m and "HONG THIEN" not in m.group(2):
                 prof["name"] = t[t.index(":") + 1:].strip()
-            m = re.search(r"MA SO THUE\W*(\d{10}(?:-\d{3})?)", u)
-            if m and m.group(1) != MST_HT and not prof.get("mst"):
-                prof["mst"] = m.group(1)
+            m = re.search(r"(?:MA SO THUE|MST|税号)\W*(\d{10}(?:-\d{3})?)(?!\d)", u)
+            if m and m.group(1) != MST_HT and "BKAV" not in u:
+                prof.setdefault("_mst_all", []).append(m.group(1))  # mọi MST khác Hồng Thiên trên sheet, để so giữa các sheet
+                if not prof.get("mst"):
+                    prof["mst"] = m.group(1)
             m = re.match(r"^DIA CHI\W*(.+)", u)
             if m and prof.get("name") and not prof.get("addr") and "HONG THIEN" not in u and "THUAN THANH" not in u:
-                prof["addr"] = re.sub(r"^\s*Đ[iị]a ch[iỉ]\W*", "", t, flags=re.I).strip()
+                prof["addr"] = re.sub(r"^\s*(?:Đ[iị]a ch[iỉ]\W*)?(?:地址\s*[:：]?\s*)?", "", t, flags=re.I).strip()  # 'Địa chỉ/地址：...' (Sunlu)
     return prof
 
 
@@ -8272,7 +8275,7 @@ def learn_from_invoice_excel(file_path, ignore_norms=False):
         wbf = openpyxl.load_workbook(file_path)  # bản công thức: lấy 'số cái mỗi kiện' từ công thức Số kiện (=ROUNDUP(F14/10,0) -> 10)
     except Exception:
         wbf = None
-    sheets, norms, profile, ddh = [], {}, {}, []
+    sheets, norms, profile, ddh, mst_seen = [], {}, {}, [], []
     for ws in wb.worksheets:
         rows = [tuple(r) for r in ws.iter_rows(values_only=True)]
         # Invoice không có cột PO nhưng ghi 'Số ĐĐH: <PO>' ở phần đầu (kiểu Best); bỏ dòng bị ẩn (PO cũ còn sót)
@@ -8284,7 +8287,10 @@ def learn_from_invoice_excel(file_path, ignore_norms=False):
                 if m:
                     ddh.append(m.group(1))
         norms.update(_learn_norm_table(rows))
-        for k, v in _learn_party_from_sheet(rows).items():
+        party = _learn_party_from_sheet(rows)
+        for v in party.pop("_mst_all", []):
+            mst_seen.append((v, ws.title))
+        for k, v in party.items():
             profile.setdefault(k, v)
         h_idx, cols = -1, None
         for i, r in enumerate(rows[:60]):
@@ -8387,6 +8393,10 @@ def learn_from_invoice_excel(file_path, ignore_norms=False):
         "tare": min(set(tares), key=lambda t: (-tares.count(t), t)) if tares else 0.0,
         "sheets": [t for _, t, _ in sheets],
     }
+    meta["mst_seen"] = mst_seen
+    mst_set = list(dict.fromkeys(v for v, _sh in mst_seen))
+    if len(mst_set) > 1:  # các sheet ghi MST khác nhau (VD Sunlu: BBGH mẫu ghi nhầm MST công ty khác): lấy số xuất hiện nhiều nhất, báo để người dùng kiểm
+        profile["mst"] = max(mst_set, key=lambda v: (sum(1 for x, _s in mst_seen if x == v), -mst_set.index(v)))
     return {"source": os.path.basename(file_path), "kind": "invoice", "profile": profile, "items": items, "meta": meta}
 
 
@@ -8500,7 +8510,7 @@ def merge_learned_docs(results):
 
 def learn_customer_from_documents(paths):
     """Phân tích danh sách file mẫu, trả về bản nháp {profile, items, sources, po_text, sample_po, errors}."""
-    results, errors, po_text = [], [], ""
+    results, errors, po_text, mst_seen = [], [], "", []
     for p in paths:
         ext = os.path.splitext(p)[1].lower()
         try:
@@ -8509,6 +8519,7 @@ def learn_customer_from_documents(paths):
                 continue
             if ext in (".xlsx", ".xlsm"):
                 res = learn_from_invoice_excel(p)
+                mst_seen += [(v, f"{res['source']} › {sh}") for v, sh in res["meta"].get("mst_seen") or []]
                 if res["items"]:
                     results.append(res)
                     continue
@@ -8525,6 +8536,12 @@ def learn_customer_from_documents(paths):
     metas = [r.get("meta") or {} for r in results]
     draft["sample_po"] = next((m["sample_po"] for m in metas if m.get("sample_po")), "") or guess_po_number(po_text)
     draft["tare"] = next((m["tare"] for m in metas if m.get("tare")), 0.0)
+    seen = {}
+    for v, where in mst_seen:
+        seen.setdefault(v, []).append(where)
+    if len(seen) > 1:
+        errors.append("Chứng từ mẫu ghi NHIỀU mã số thuế khác nhau cho khách: " + "; ".join(f"{v} ({', '.join(dict.fromkeys(w))})" for v, w in seen.items())
+                      + f". Đang tạm lấy {draft.get('profile', {}).get('mst', '')}: kiểm lại ô Mã số thuế trước khi lưu.")
     draft["errors"] = errors
     return draft
 
