@@ -860,6 +860,9 @@ class DedicatedDataStore:
         self._ls_cache, self._act_cache, self._card_cache, self._card_paths = {}, {}, {}, {}
         self._scan_ls = None
         self.data_tong, self._dt_cache, self._dt_idx, self._dt_cust = [], {}, None, {}
+        # Thư mục dữ liệu đã chọn (VD thư mục chung OneDrive) mà CHƯA có dữ liệu nào: thường là OneDrive chưa tải về máy này
+        # (lối tắt 'Thêm vào OneDrive của tôi' chưa đồng bộ / bị gỡ). Phần mềm khi đó chỉ còn 3 khách có sẵn: báo người dùng.
+        self.thu_muc_trong = bool(base_dir or saved_dir) and not self.folder_has_data(self.base_dir)
         self.load_all()
 
     # ---- người dùng của máy này (lưu ở file cấu hình cạnh phần mềm, KHÔNG nằm trong thư mục dùng chung) ----------
