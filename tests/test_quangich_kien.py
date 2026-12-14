@@ -250,7 +250,7 @@ def test_m22_and_lam_san_forms_only_when_due(qapp, store, tmp_path):
         app.lot_export(store, dict(rec_p, items=[tube]), "BKLS")
     res = app.lot_export(store, rec_p, "BKLS")
     text = mau_rieng.preview("docx", open(res["path"], "rb").read())["text"]
-    assert "3.780" in text and "180" in text and "2026.02.11" in text and "7.560" not in text
+    assert "3.780" in text and "180" in text and "2026.11.02/BKLS" in text and "26.460" not in text
 
 
 def test_bilingual_po_duplicate_line_is_not_a_new_item(store):

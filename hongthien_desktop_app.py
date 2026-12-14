@@ -10597,9 +10597,10 @@ def _lot_export_one(store, rec, mode="ALL", skip_h=False):
         if mode == "M22":
             data, fname = mau_word_forms.m22_arizon(d, rec.get("tkNo"), rec.get("tkNhap")), f"MauSo22_{rec['customer']}_{s_key}.docx"
         else:
-            pal = [{"code": x.get("ma_sp"), "qty": float(x.get("qty") or 0), "weight": float(x.get("net") or 0) or float(x.get("qty") or 0) * float(x.get("kg") or 0)}
+            pal = [{"code": x.get("ma_sp"), "qty": float(x.get("qty") or 0), "weight": float(x.get("net") or 0) or float(x.get("qty") or 0) * float(x.get("kg") or 0),
+                    "amount": float(x.get("amount") or 0) or float(x.get("qty") or 0) * float(x.get("price") or 0)}
                    for x in rec["items"] if is_pallet_item(x)]
-            data, fname = mau_word_forms.bkls_tesa(d, pal), f"BangKeLamSan_{rec['customer']}_{s_key}.docx"
+            data, fname = mau_word_forms.bkls_tesa(d, pal, hd_no=rec.get("hdNo")), f"BangKeLamSan_{rec['customer']}_{s_key}.docx"
         out_path = os.path.join(work_dir, fname)
         with open(out_path, "wb") as f:
             f.write(data)
@@ -11006,7 +11007,7 @@ def form_from_builtin(store, key, mode, tokenize=True):
         today = datetime.date.today()
         if mode == "M22":
             return "docx", mau_word_forms.m22_arizon(today, "", ""), []
-        return "docx", mau_word_forms.bkls_tesa(today, [{"code": "", "qty": 180, "weight": 3780}]), []
+        return "docx", mau_word_forms.bkls_tesa(today, [{"code": "", "qty": 1260, "weight": 26460, "amount": 441000000}]), []
     if tokenize and mode not in FORM_MODES:
         raise ValueError(f"{lot_mode_label(mode)} giữ đúng mẫu dựng sẵn, không đổi thành form để sửa được.")
     if mode == "PLX" and key not in BUILTIN_CUSTOMERS and is_sunlu(prof):
