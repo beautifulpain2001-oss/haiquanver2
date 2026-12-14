@@ -10473,14 +10473,99 @@ def stamp_workbook_invoices(wb):
     return n
 
 
-def _xlsx_print_ready_bytes(data, invoice=False):
+ANYONE_MST = "2301029655"
+
+
+def is_mot_trang_a4(prof):
+    """Khách cần Invoice / Báo giá (file điền từ form) in vừa MỘT trang A4 khổ dọc: cờ motTrangA4, hoặc Anyone (nhận theo MST,
+    máy đã nạp file học Anyone cũ chưa có cờ)."""
+    p = prof or {}
+    return bool(p.get("motTrangA4")) or re.sub(r"\D", "", str(p.get("mst") or "")) == ANYONE_MST
+
+
+def _cell_has_text(v):
+    return v is not None and str(v).strip() != ""
+
+
+def unhide_text_rows(ws):
+    """Dòng có chữ / số / công thức mà bị ẩn (lỗi mẫu cũ, VD Báo giá Anyone ẩn dòng Tổng cộng, VAT, ghi chú): hiện lại."""
+    for r, dim in list(ws.row_dimensions.items()):
+        if dim.hidden and any(_cell_has_text(c.value) for c in ws[r]):
+            dim.hidden = False
+
+
+def _last_used_row(ws):
+    """Dòng cuối có chữ (dòng không ẩn) hoặc có ảnh."""
+    last = 1
+    for row in ws.iter_rows():
+        for c in row:
+            if _cell_has_text(c.value) and not ws.row_dimensions[c.row].hidden:
+                last = max(last, c.row)
+    for img in getattr(ws, "_images", []):
+        anc = img.anchor
+        to = getattr(anc, "to", None)
+        if to is not None:
+            last = max(last, to.row + 1)
+            continue
+        frm = getattr(anc, "_from", None)
+        if frm is None:
+            continue
+        r, acc, need = frm.row + 1, 0, int(getattr(img, "height", 0) or 0)
+        while acc < need and r < frm.row + 200:
+            acc += _row_px(ws, r)
+            r += 1
+        last = max(last, r - 1 if acc else frm.row + 1)
+    return last
+
+
+def one_page_a4_portrait(ws):
+    """In vừa đúng MỘT trang A4 khổ dọc (1 trang ngang x 1 trang dọc) dù số dòng hàng thay đổi: vùng in tới dòng cuối có chữ,
+    lề trái/phải không sát mép giấy, căn giữa ngang."""
+    from openpyxl.worksheet.properties import PageSetupProperties
+    end = _last_used_row(ws)
+    pa = ws.print_area
+    pa = str(pa[0] if isinstance(pa, (list, tuple)) else pa or "")
+    m = re.search(r"\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\s*$", pa.split("!")[-1])
+    if m:
+        ws.print_area = f"{m.group(1)}{m.group(2)}:{m.group(3)}{max(end, int(m.group(2)))}"
+    else:
+        last_col = max((c.column for row in ws.iter_rows() for c in row if _cell_has_text(c.value)), default=1)
+        ws.print_area = f"A1:{get_column_letter(last_col)}{end}"
+    if ws.sheet_properties.pageSetUpPr is None:
+        ws.sheet_properties.pageSetUpPr = PageSetupProperties()
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+    ws.page_setup.scale = None
+    mg = ws.page_margins
+    mg.left = max(mg.left or 0, 0.3)
+    mg.right = max(mg.right or 0, 0.3)
+    mg.top = max(mg.top or 0, 0.3)
+    mg.bottom = max(mg.bottom or 0, 0.3)
+    ws.print_options.horizontalCentered = True
+    try:  # bỏ ngắt trang tay của mẫu (nếu có) để không bị tách trang
+        ws.row_breaks.brk = []
+    except Exception:
+        pass
+
+
+def _xlsx_print_ready_bytes(data, invoice=False, one_page=False):
     """File Excel điền từ form: chữ dài tự xuống dòng / dòng tự cao như chứng từ dựng sẵn, rồi đặt trang in.
-    Ô {{chu_ky_moc}} thành ảnh chữ ký + mộc; form Invoice (invoice=True) không có ô đó thì đặt dưới tên công ty ở cuối."""
+    Ô {{chu_ky_moc}} thành ảnh chữ ký + mộc; form Invoice (invoice=True) không có ô đó thì đặt dưới tên công ty ở cuối.
+    one_page=True (khách kiểu Anyone): mỗi sheet in vừa 1 trang A4 dọc."""
     import io as _io
     try:
         wb = openpyxl.load_workbook(_io.BytesIO(data))
+        if one_page:
+            for ws in wb.worksheets:
+                unhide_text_rows(ws)
         if mau_chung_tu:
             mau_chung_tu.autofit_workbook(wb)
+        if one_page:
+            for ws in wb.worksheets:
+                one_page_a4_portrait(ws)
         print_ready_workbook(wb)
         try:
             if not stamp_signature_tokens(wb) and invoice:
@@ -10527,7 +10612,7 @@ def lot_export_form_file(rec, path, out_base, work_dir, invoice=False):
     out, unknown = _form_fill_bytes(rec, path)
     ext = os.path.splitext(path)[1]
     if ext.lower() in (".xlsx", ".xlsm"):
-        out = _xlsx_print_ready_bytes(out, invoice=invoice)
+        out = _xlsx_print_ready_bytes(out, invoice=invoice, one_page=is_mot_trang_a4(PROFILES.get(rec.get("customer"), {})))
     out_name = out_base + ext
     out_path = os.path.join(work_dir, out_name)
     with open(out_path, "wb") as f:
