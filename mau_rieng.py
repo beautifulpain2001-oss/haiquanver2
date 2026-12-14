@@ -28,9 +28,10 @@ TOKENS = [
     ("sl_kien", "Số lượng mỗi kiện (định mức chung của lô, dùng trong công thức tổng kiện)"),
     ("so_po_dong", "Số PO của một dòng 'Số ĐĐH' (dòng chứa ô này được nhân lên cho mỗi PO của lô: 1 PO ra 1 dòng, 2 PO ra 2 dòng)"),
     ("ngay_po_dong", "Ngày PO của dòng 'Số ĐĐH' đó (dd/mm/yyyy; đi cùng {{so_po_dong}})"),
-    ("chu_ky_moc", "Chữ ký + mộc công ty (ảnh chọn ở Cài đặt; chỉ file Excel, đặt ở ô/ô gộp nơi ký)"),
     ("po_dd", "Ngày của ngày PO (2 số)"), ("po_mm", "Tháng của ngày PO (2 số)"), ("po_yyyy", "Năm của ngày PO"), ("tong_tri_gia_phay", "Tổng trị giá dạng 22,534,720"),
 ]
+# Ô đã bỏ (không còn trong danh sách chèn): mẫu cũ còn ô này thì điền trống, không báo "ô lạ". chu_ky_moc: bỏ chữ ký + mộc (14/12).
+RETIRED_TOKENS = ("chu_ky_moc",)
 ITEM_TOKENS = [
     ("stt", "Số thứ tự"), ("ma", "Mã hàng"), ("ten", "Tên hàng"), ("dvt", "Đơn vị tính"), ("sl", "Số lượng"), ("gia", "Đơn giá"),
     ("thanh_tien", "Thành tiền"), ("kg", "kg/chiếc"), ("bi", "Bì của dòng (cả bì - tịnh, kg)"), ("kien", "Số kiện"), ("dm_kien", "Số lượng mỗi kiện của dòng (định mức, VD công thức số kiện =ROUNDUP(I18/ô này,0))"), ("net", "Trọng lượng tịnh"), ("gross", "Trọng lượng cả bì"), ("hs_dong", "Mã HS"),
@@ -594,7 +595,7 @@ def template_tokens(ext, data):
                         found |= tokens_in(c.value)
     else:
         raise ValueError("Mẫu riêng chỉ nhận file Word (.docx) hoặc Excel (.xlsx).")
-    known = {k for k, _ in TOKENS} | _ITEM_KEYS
+    known = {k for k, _ in TOKENS} | _ITEM_KEYS | set(RETIRED_TOKENS)
     return sorted(found & known), sorted(found - known)
 
 
