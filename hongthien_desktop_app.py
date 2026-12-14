@@ -380,6 +380,7 @@ CUSTOMER_FIELDS = [
     ("owner", "Nhân viên phụ trách khách này (để trống = ai cũng làm được)"),
     ("extraDocs", "Chứng từ làm thêm khi xuất trọn bộ (mã PLX, DNTT, BBGH, DCCN, PO, BDC, SC = Sale Contract; cách nhau dấu phẩy)"),
     ("deliveryTerm", "Điều kiện giao hàng ghi trên Sale Contract (vd DAP BAC NINH)"),
+    ("invNoGen", "Công thức số Invoice (vd {ddmmyyyy}-HD -> 14122026-HD; có công thức thì Invoice ghi thêm 'HĐ:' số hóa đơn VAT và dòng 'Số INV:'; trống = không ghi)"),
     ("poGen", "Công thức số PO tự tạo (vd HT{yyyymm}{nn}; YNCGDD{yymmdd}{nnnn} = tiền tố + ngày + 4 số thứ tự)"),
     ("bkavId", "Mã chứng từ Bkav IDChungTu (vd deli{dd}/{mm} hd; trống = mã khách + ngày.tháng)"),
     ("bkavIdPxk", "Mã IDChungTu riêng cho Phiếu xuất kho Bkav (vd HSMT {d}.{m}; trống = dùng mã của hóa đơn VAT)"),
@@ -5860,6 +5861,17 @@ def build_pxk_bkav_sheet(wb, rec, sheet_name="PXK_BKAV"):
     return ws
 
 
+def invoice_no_text(prof, d):
+    """Số Invoice theo công thức `invNoGen` của khách (VD Deli '{ddmmyyyy}-HD' -> '14122026-HD'); '' nếu khách không đặt.
+    Tự làm tại đây (không import mau_rieng) để file chạy một mình vẫn được; ô {{so_inv}} của mẫu riêng dùng cùng quy tắc."""
+    fmt = str((prof or {}).get("invNoGen") or "").strip()
+    if not fmt or d is None:
+        return ""
+    toks = {"ddmmyyyy": "%d%m%Y", "ddmmyy": "%d%m%y", "yyyymmdd": "%Y%m%d", "yymmdd": "%y%m%d", "yyyymm": "%Y%m", "yymm": "%y%m",
+            "dd": "%d", "mm": "%m", "yyyy": "%Y", "yy": "%y"}
+    return re.sub(r"\{(" + "|".join(toks) + r")\}", lambda m: d.strftime(toks[m.group(1)]), fmt)
+
+
 def build_pkl_standard_sheet(wb, rec, sheet_name="Invoice_PKL"):
     ws = wb.create_sheet(title=sheet_name[:31])
     prof = PROFILES.get(rec["customer"], PROFILES["shirai"])
@@ -5882,10 +5894,18 @@ def build_pkl_standard_sheet(wb, rec, sheet_name="Invoice_PKL"):
 
     put("A1", "A1:K1", "HÓA ĐƠN THƯƠNG MẠI - BẢNG KÊ CHI TIẾT", 20, True, "center", True)
     put("A2", "A2:D2", "Người Xuất khẩu: ", 13)
-    put("E2", "E2:H2", f"PXKKVCNB :{pxk_no}", 13)
+    inv_no = invoice_no_text(prof, _iso_to_date(rec.get("docDate")) if rec.get("docDate") else datetime.date.today())
+    if inv_no:  # khách có công thức số Invoice (VD Deli): ghi số hóa đơn VAT cạnh số PXK và dòng Số INV + ngày, như Invoice mẫu của khách
+        put("E2", "E2:H2", f"PXKKVCNB :{pxk_no}    HĐ:{rec.get('hdNo') or ''}", 13)
+    else:
+        put("E2", "E2:H2", f"PXKKVCNB :{pxk_no}", 13)
     put("I2", "I2:K2", f"Ngày:{dt_vn}", 14)
     ws.merge_cells("A3:D3")
-    ws.merge_cells("E3:H3")
+    if inv_no:
+        put("E3", "E3:H3", f"Số INV:{inv_no}", 12)
+        put("I3", "I3:K3", f"Ngày:{dt_vn}", 14)
+    else:
+        ws.merge_cells("E3:H3")
     put("A4", "A4:D4", HT_NAME, 12, True, "left", True)
     put("E4", "E4:K4", "Phương thức thanh toán: ", 13)
     put("A5", "A5:D5", ADDR_HT, 13, False, "left", True)
@@ -5922,6 +5942,8 @@ def build_pkl_standard_sheet(wb, rec, sheet_name="Invoice_PKL"):
 
     for r_i, h_val in [(1, 30), (2, 30), (3, 14), (4, 20), (5, 36), (6, 20), (7, 24), (8, 54), (9, 21), (10, 32), (11, 18.75), (12, 44)]:
         ws.row_dimensions[r_i].height = h_val
+    if inv_no:
+        ws.row_dimensions[3].height = 24  # dòng Số INV như mẫu
 
     heads = ["STT", "Tên Hàng", "PO", "ĐVT", "Số \nLượng", "Trọng lượng(kg)", "Trọng lượng\n cả bì(kg)", "Trọng lượng\n tịnh(kg)", "Số kiện", "Đơn Giá \nVND", "Thành Tiền \nVND"]
     for i, h in enumerate(heads, 1):
