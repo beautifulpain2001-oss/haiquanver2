@@ -5862,9 +5862,14 @@ def build_pxk_bkav_sheet(wb, rec, sheet_name="PXK_BKAV"):
 
 
 def invoice_no_text(prof, d):
-    """Số Invoice theo công thức `invNoGen` của khách (VD Deli '{ddmmyyyy}-HD' -> '14122026-HD'); '' nếu khách không đặt."""
-    import mau_rieng
-    return mau_rieng.invoice_no_text(prof, d)
+    """Số Invoice theo công thức `invNoGen` của khách (VD Deli '{ddmmyyyy}-HD' -> '14122026-HD'); '' nếu khách không đặt.
+    Tự làm tại đây (không import mau_rieng) để file chạy một mình vẫn được; ô {{so_inv}} của mẫu riêng dùng cùng quy tắc."""
+    fmt = str((prof or {}).get("invNoGen") or "").strip()
+    if not fmt or d is None:
+        return ""
+    toks = {"ddmmyyyy": "%d%m%Y", "ddmmyy": "%d%m%y", "yyyymmdd": "%Y%m%d", "yymmdd": "%y%m%d", "yyyymm": "%Y%m", "yymm": "%y%m",
+            "dd": "%d", "mm": "%m", "yyyy": "%Y", "yy": "%y"}
+    return re.sub(r"\{(" + "|".join(toks) + r")\}", lambda m: d.strftime(toks[m.group(1)]), fmt)
 
 
 def build_pkl_standard_sheet(wb, rec, sheet_name="Invoice_PKL"):
