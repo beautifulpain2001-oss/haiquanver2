@@ -17,6 +17,7 @@ TOKENS = [
     ("khach_ten", "Tên công ty khách"), ("khach_dia_chi", "Địa chỉ khách"), ("khach_mst", "Mã số thuế khách"),
     ("ben_ban_ten", "Tên công ty bên bán (Hồng Thiên)"), ("ben_ban_dia_chi", "Địa chỉ bên bán"), ("ben_ban_mst", "Mã số thuế bên bán"),
     ("so_po", "Số PO"), ("ngay_po", "Ngày PO"), ("so_pxk", "Số phiếu xuất kho"), ("so_hd", "Số hóa đơn VAT"), ("so_tk", "Số tờ khai"),
+    ("so_inv", "Số Invoice theo công thức của khách (vd Deli 14122026-HD)"),
     ("ngay", "Ngày chứng từ dd/mm/yyyy"), ("dd", "Ngày (2 số)"), ("mm", "Tháng (2 số)"), ("yyyy", "Năm"), ("yy", "Năm (2 số cuối)"),
     ("tong_sl", "Tổng số lượng"), ("tong_tri_gia", "Tổng trị giá"), ("tong_tri_gia_chu", "Tổng trị giá bằng chữ"), ("tong_kien", "Tổng số kiện"),
     ("tong_net", "Tổng trọng lượng tịnh"), ("tong_gross", "Tổng trọng lượng cả bì"),
@@ -77,6 +78,18 @@ def po_rows(rec):
     return [{"so_po_dong": p, "ngay_po_dong": str(dates.get(p) or (rec.get("poDate") or "" if single else ""))} for p in pos] or [{"so_po_dong": "", "ngay_po_dong": ""}]
 
 
+_INV_DATE_TOKENS = {"ddmmyyyy": "%d%m%Y", "ddmmyy": "%d%m%y", "yyyymmdd": "%Y%m%d", "yymmdd": "%y%m%d", "yyyymm": "%Y%m", "yymm": "%y%m",
+                    "dd": "%d", "mm": "%m", "yyyy": "%Y", "yy": "%y"}
+
+
+def invoice_no_text(prof, d):
+    """Số Invoice theo công thức `invNoGen` của khách và ngày chứng từ: '{ddmmyyyy}-HD' + 14/12/2026 -> '14122026-HD'. '' nếu không có công thức."""
+    fmt = str((prof or {}).get("invNoGen") or "").strip()
+    if not fmt or d is None:
+        return ""
+    return re.sub(r"\{(" + "|".join(_INV_DATE_TOKENS) + r")\}", lambda m: d.strftime(_INV_DATE_TOKENS[m.group(1)]), fmt)
+
+
 def batch_values(rec, prof, consts):
     """Giá trị các ô chung của lô. `consts`: {name, addr, mst, dmy, words} từ phần mềm (tên bên bán, hàm đổi ngày, đọc số thành chữ)."""
     items = rec.get("items") or []
@@ -101,6 +114,7 @@ def batch_values(rec, prof, consts):
         "khach_ten": prof.get("name", ""), "khach_dia_chi": prof.get("addr", ""), "khach_mst": prof.get("mst", ""),
         "ben_ban_ten": consts["name"], "ben_ban_dia_chi": consts["addr"].rstrip("."), "ben_ban_mst": consts["mst"],
         "so_po": rec.get("poNumber", ""), "ngay_po": rec.get("poDate") or _po_dates(rec), "so_pxk": rec.get("pxkNo", ""), "so_hd": rec.get("hdNo", ""), "so_tk": rec.get("tkNo", ""),
+        "so_inv": invoice_no_text(prof, d),
         "ngay": d.strftime("%d/%m/%Y"), "dd": d.strftime("%d"), "mm": d.strftime("%m"), "yyyy": d.strftime("%Y"), "yy": d.strftime("%y"),
         "tong_sl": _dots(num("qty")), "tong_tri_gia": _dots(total), "tong_tri_gia_chu": consts["words"](round(total)),
         "tong_kien": _dots(kien), "sl_kien": sl_kien, "__kien_gop__": bool(consts.get("kien_gop")), "tong_net": _dots(num("net")), "tong_gross": _dots(num("gross")),
