@@ -1263,7 +1263,7 @@ class InfoStep(QWidget):
 
 
 # --------------------------------------------------------------------------- ④ xuất & lưu
-EXPORTS = [("VAT", "Hóa đơn VAT (Bkav)"), ("PKL", "Invoice / Packing List"), ("PXK", "Phiếu xuất kho (Bkav)"), ("PKLPDF", "📄 Invoice PDF (chữ ký + mộc)"),
+EXPORTS = [("VAT", "Hóa đơn VAT (Bkav)"), ("PKL", "Invoice / Packing List"), ("PXK", "Phiếu xuất kho (Bkav)"), ("PKLPDF", "📄 Invoice PDF"),
            ("DNTT", "Đề nghị thanh toán"), ("PLX", "Phụ lục X"), ("BBGH", "Biên bản bàn giao"), ("PO", "Đơn đặt hàng (PO)"), ("BDC", "Bảng đối chiếu hàng hóa"), ("DCCN", "Đối chiếu công nợ"),
            ("SC", "Sale Contract 销售合同"), ("M22", "Mẫu số 22 (nhập khẩu tại chỗ)"), ("BKLS", "Bảng kê lâm sản (pallet)"), ("BEST", "Mẫu riêng của Best")]
 

@@ -98,7 +98,7 @@ def export(store, tmp_path, cust, form_bytes, n_items, invoice):
     form.write_bytes(form_bytes)
     out_dir = tmp_path / "out"
     out_dir.mkdir(exist_ok=True)
-    res = app.lot_export_form_file(rec, str(form), f"ra_{n_items}", str(out_dir), invoice=invoice)
+    res = app.lot_export_form_file(rec, str(form), f"ra_{n_items}", str(out_dir))
     return openpyxl.load_workbook(res["path"]).active
 
 
