@@ -600,3 +600,155 @@ def text_item_boxes(core, path, items):
         seen[code] = k + 1
         res.append(hits[k] if k < len(hits) else (hits[-1] if hits else None))
     return res
+
+
+# ------------------------------------------------------------------ PO bảng kẻ ô có dòng tiêu đề cột (Korg): tìm cột theo chữ tiêu đề
+def parse_amount(t):
+    """Số trên PO dạng '2,800.00' / '16,800,000' / '3.000,00' -> số nguyên (bỏ phần thập phân 1-2 chữ số cuối). Không đọc được thì 0."""
+    t = re.sub(r"[^\d.,]", "", t or "").strip(".,")
+    if not t:
+        return 0
+    m = re.match(r"^(.*\d)[.,]\d{1,2}$", t)  # dấu ngăn cuối đứng trước 1-2 chữ số: phần thập phân (.00)
+    if m:
+        t = m.group(1)
+    d = re.sub(r"\D", "", t)
+    return int(d) if d else 0
+
+
+def labelled_po_date(text):
+    """Ngày PO ghi sau nhãn 'Date' / 'Ngày' (bỏ 'Delivery Date', 'Print'): '04/2/2026' -> '04/02/2026'. Không thấy thì ''."""
+    for m in re.finditer(r"(?<![A-Za-z])(?:Date|Ng[àa]y)\s*[:.]?\s*(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(20\d{2})(?!\d)", text or "", re.I):
+        if re.search(r"(?:Delivery|Dlv|Giao)\s*$", (text or "")[max(0, m.start() - 12):m.start()], re.I):
+            continue
+        return f"{int(m.group(1)):02d}/{int(m.group(2)):02d}/{m.group(3)}"
+    return ""
+
+
+_HEAD_KEYS = (  # (cột, mẫu chữ ở ô tiêu đề); thứ tự = ưu tiên khi một ô khớp nhiều mẫu
+    ("price", r"unit\s*price|đơn\s*giá|don\s*gia|u/?p"),
+    ("amount", r"amount|thành\s*tiền|thanh\s*tien"),
+    ("qty", r"q'?\s*ty|quantity|số\s*lượng|so\s*luong|^sl$"),
+    ("code", r"^\W*(?:item\s*)?(?:code|cd)\W*$|mã\s*hàng|ma\s*hang|part\s*no"),
+    ("desc", r"desc|tên\s*hàng|ten\s*hang|diễn\s*giải"),
+)
+
+
+def _header_cols(img, ys, xs_of):
+    """Tìm dòng tiêu đề của bảng: dòng mà OCR các ô ra đủ cột mã hàng, SL và (đơn giá hoặc thành tiền). Trả (chỉ số dòng, {cột: (x0, x1)})."""
+    for i, (y0, y1) in enumerate(zip(ys, ys[1:])):
+        if not 40 <= y1 - y0 <= 260:
+            continue
+        xs = xs_of(y0, y1)
+        if len(xs) < 5:
+            continue
+        cols = {}
+        for a, b in zip(xs, xs[1:]):
+            t = re.sub(r"\s+", " ", _ocr(img.crop((a + 6, y0 + 6, b - 6, y1 - 6)), "--psm 6")).strip().lower()
+            for k, pat in _HEAD_KEYS:
+                if k not in cols and t and re.search(pat, t, re.I):
+                    cols[k] = (a, b)
+                    break
+        if {"code", "qty"} <= set(cols) and ({"price", "amount"} & set(cols)):
+            return i, cols
+    return None, {}
+
+
+def read_header_grid_page(img, catalog, page_no=1):
+    """Đọc một trang PO bảng kẻ ô có dòng tiêu đề cột. Trả (dòng [dict như read_cn_erp_page], tổng tiền trên PO hoặc None, chữ phần đầu trang)."""
+    angle = deskew_angle(img)
+    W, H = img.size
+    img = img.rotate(angle, resample=Image.BILINEAR, fillcolor=255) if abs(angle) > 1e-6 else img
+    ys = runs([p > 0.4 for p in dark_profile(img, 0, 170, (int(W * 0.05), 0, int(W * 0.95), H))], 4)
+
+    def xs_of(y0, y1):
+        return runs([p > 0.6 for p in dark_profile(img, 1, 170, (0, y0 + 8, W, max(y0 + 9, y1 - 8)))], 5)
+
+    hi, cols = _header_cols(img, ys, xs_of)
+    if hi is None:
+        return [], None, ""
+    head_txt = ""
+    try:  # phần đầu trang trên bảng: số PO, ngày PO
+        top = img.crop((0, 0, W, ys[hi]))
+        head_txt = pytesseract.image_to_string(top, lang="eng", config="--psm 4")
+    except Exception:
+        head_txt = ""
+    by_code = {re.sub(r"\s+", "", str(it.get("code") or "")): it for it in catalog if it.get("code")}
+    out, total = [], None
+    for y0, y1 in zip(ys[hi + 1:], ys[hi + 2:]):
+        if y1 - y0 < 30:
+            continue
+        def cell(k, cfg):
+            a, b = cols[k]
+            return _ocr(img.crop((a + 8, y0 + 8, b - 8, y1 - 8)), cfg)
+        code_t = re.sub(r"[\s|\[\](){}]", "", cell("code", "--psm 7"))
+        amt = parse_amount(cell("amount", NUM)) if "amount" in cols else 0
+        if not re.search(r"\d", code_t) or re.search(r"total|tổng|cộng", code_t + " " + (cell("desc", "--psm 7") if "desc" in cols else ""), re.I):
+            if amt:
+                total = amt
+            break
+        qty = parse_amount(cell("qty", NUM))
+        price = parse_amount(cell("price", NUM)) if "price" in cols else 0
+        item = by_code.get(code_t)
+        if item is None:
+            near = [it for c, it in by_code.items() if _edit1(c, code_t) or (_digits(c) and _digits(c) == _digits(code_t))]
+            item = near[0] if len(near) == 1 else None
+        how = "ok"
+        if item is not None:
+            learned = int(float(item.get("price") or 0))
+            if not (qty and price and amt and qty * price == amt):  # có ô đọc hỏng: suy từ các ô còn lại, giá đã học làm mốc
+                p = price if price and (not learned or price == learned) else learned
+                if p and amt and amt % p == 0:
+                    qty, price = amt // p, p
+                elif p and qty:
+                    price, amt = p, qty * p
+                how = "suy_ra"
+        y_box = [[round(xx / W, 4), round(yy / H, 4)] for xx, yy in (unrotate_point(x, y, angle, W, H)
+                 for x, y in ((min(a for a, _ in cols.values()), y0), (max(b for _, b in cols.values()), y0),
+                              (max(b for _, b in cols.values()), y1), (min(a for a, _ in cols.values()), y1)))]
+        base = {"page": page_no, "idx": len(out) + 1, "po": "", "box": y_box, "ref": ""}
+        if item is not None and qty > 0 and price > 0:
+            out.append({**base, "code": str(item.get("code")), "name": item["name"], "qty": qty, "price": price, "amount": qty * price, "read": how,
+                        "read_note": "" if how == "ok" else "suy ra từ các ô còn lại, kiểm tra với PO", "_known": item})
+        else:
+            got = [t for t in (f"mã “{code_t}”", f"SL {qty}" if qty else "", f"giá {price:,}" if price else "") if t]
+            out.append({**base, "code": code_t, "name": "", "qty": qty, "price": price, "amount": qty * price, "read": "loi",
+                        "read_note": "Không đọc được hoặc chưa có mặt hàng này trong danh mục khách (máy thấy: " + ", ".join(got) + ")"})
+    return out, total, head_txt
+
+
+def read_header_grid_pdf(core, path, catalog, po_pattern="", scale=4, progress=None):
+    """PO scan bảng kẻ ô có dòng tiêu đề cột (Korg). Trả {rows, pages, check, po, po_date}; trang không có bảng (VD bản in ERP kèm theo) bỏ qua."""
+    if core.pdfium is None or pytesseract is None:
+        return {"rows": [], "pages": 0, "check": ""}
+    doc = core.pdfium.PdfDocument(path)
+    n_pages = min(len(doc), 10)
+    rows, notes, pages, po, po_date = [], [], 0, "", ""
+    for n in range(n_pages):
+        if progress:
+            progress(f"Đang đọc trang {n + 1}/{n_pages}…", n / n_pages)
+        img = core.auto_rotate_scan(doc[n].render(scale=scale).to_pil()).convert("L")
+        got, total, head = read_header_grid_page(img, catalog, n + 1)
+        if not got:
+            continue
+        pages += 1
+        page_po = ""
+        if po_pattern:
+            try:
+                fixed = re.sub(r"[Oo](?=\d)|(?<=\d)[Oo]", "0", head)  # OCR đọc số 0 thành chữ O ('HTO1')
+                found = list(re.finditer(po_pattern, head, re.I)) or list(re.finditer(po_pattern, fixed, re.I))
+            except re.error:
+                found = []
+            if found:
+                page_po = re.sub(r"\s+", " ", found[0].group(0)).strip()
+        po, po_date = po or page_po, po_date or labelled_po_date(head)
+        for r in got:
+            r["po"] = page_po or po
+        s = sum(r["amount"] for r in got)
+        if total and s == total and not any(r["read"] == "loi" for r in got):
+            notes.append(f"Trang {n + 1}: {len(got)} dòng, tổng tiền khớp PO ✓")
+        elif total:
+            notes.append(f"Trang {n + 1}: tổng đọc được {s:,} ≠ tổng trên PO {total:,}: có dòng sai hoặc chưa đọc")
+        rows += got
+    if progress:
+        progress("Đã đọc xong, đang kiểm tra…", 1.0)
+    return {"rows": rows, "pages": pages, "check": "; ".join(notes), "po": po, "po_date": po_date}

@@ -323,6 +323,14 @@ File `master_catalog.json` trong thư mục chung của project là bản danh m
 - `qcItems` trong hồ sơ khách: `{mã hàng: {"ma": mã trên phiếu, "phi"/"day"/"dai": dung sai}}`; thiếu thì dùng mã hàng và dung sai mặc định 0,2 / 0,2 / 2.
 - TSCO: PO 'Order Note' scan đọc bằng `parse_few_items_po` (cờ `pickItems`, giá + chiều dài); VAT/PXK không ghi PO; Invoice là form `thay/PKL.xlsx` lấy từ hàng 5 của file mẫu khách. Dữ liệu thật: `tsco/khach_tsco_hoc.json` ở thư mục file chung. Test dữ liệu giả: `tests/test_khach_tsco.py`.
 
+### 6.8 PO scan bảng kẻ ô có dòng tiêu đề cột (kiểu Korg, `poGrid: "tieu_de"`)
+- `po_scan.read_header_grid_pdf`: mỗi trang tìm đường kẻ ngang/dọc, OCR từng ô của các dòng để tìm dòng tiêu đề có đủ cột mã hàng (Code), SL (Q'ty) và đơn giá/thành tiền; dòng dưới đọc từng ô theo cột đó, dừng ở dòng Total (tổng tiền dùng để kiểm). Trang không có bảng như vậy (VD bản in ERP kèm theo) bị bỏ qua.
+- Mặt hàng nhận theo mã của khách (lệch 1 ký tự vẫn nhận nếu chỉ có 1 mã gần); SL x giá ≠ thành tiền thì suy từ các ô còn lại, giá đã học làm mốc, dòng vàng.
+- Số PO tìm bằng `po_pattern` trong phần đầu trang, giữ dấu cách (`KVN-260157-HT01 RE`), sửa chữ O thành số 0 cạnh chữ số; ngày PO lấy sau nhãn `Date` (`po_scan.labelled_po_date`, bỏ Delivery Date và ngày ban hành biểu mẫu).
+- `po_scan.parse_amount`: '2,800.00' -> 2800, '16,800,000' -> 16800000.
+- Ô mẫu riêng mới `{{ten_xuong_dong}}`: tên hàng tách model của khách (dòng trên) và tên tiếng Việt từ chữ Ống/Lõi/Bìa (dòng dưới).
+- Dữ liệu khách thật: `korg/khach_korg_hoc.json` (dựng bằng `korg/make_korg.py`) ở thư mục file chung. Test dữ liệu giả: `tests/test_khach_korg.py`.
+
 ## 7. Quy trình bộ hồ sơ khách Best (docSet `best`)
 
 Tài liệu nghiệp vụ đầy đủ (có số liệu thật, **không đưa vào repo**): `best/QUY_TRINH_BO_HO_SO_BEST.md` trong thư mục file chung của project. Tóm tắt quy tắc:

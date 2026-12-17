@@ -11415,6 +11415,8 @@ def lot_load_po(store, path, customer, tare_text="", existing_items=None, append
             scan_rep = po_scan.read_able_pdf(sys.modules[__name__], path, store.items_for_customer(customer), progress=progress)  # PO scan: đọc từng ô của bảng, mỗi trang một PO
         elif scan_ok and prof.get("poGrid") == "cn_erp":  # PO scan kiểu ERP chữ Hán (AVG): 9 cột, đọc từng ô
             scan_rep = po_scan.read_cn_erp_pdf(sys.modules[__name__], path, store.items_for_customer(customer), prof.get("po_pattern", ""), progress=progress)
+        elif scan_ok and prof.get("poGrid") == "tieu_de":  # PO scan bảng kẻ ô có dòng tiêu đề cột (Korg): tìm cột theo chữ tiêu đề, đọc từng ô
+            scan_rep = po_scan.read_header_grid_pdf(sys.modules[__name__], path, store.items_for_customer(customer), prof.get("po_pattern", ""), progress=progress)
         raw_text = "" if (scan_rep and scan_rep["rows"]) else read_document_text(path)  # đọc được theo ô rồi thì khỏi OCR cả trang
         po_no, po_date, lines = parse_generic_po_text(raw_text, prof, store.items_for_customer(customer), data_store=store, tare_val=tare_v)
         pcs_rows = parse_pcs_note_rows(raw_text)
@@ -11464,7 +11466,8 @@ def lot_load_po(store, path, customer, tare_text="", existing_items=None, append
             res["new_items"] = spec_new_items_to_catalog(store, customer, lines, spec_rows)
         elif scan_rep and scan_rep["rows"]:
             lines = lines_from_able_scan(scan_rep["rows"], prof, store.items_for_customer(customer), store, tare_v)
-            po_no = lines[0].get("po") or po_no
+            po_no = lines[0].get("po") or scan_rep.get("po") or po_no
+            po_date = po_date or scan_rep.get("po_date", "")
             res["read_report"] = read_report(lines, scan_rep.get("check", ""))
         elif erp_rows:  # PO in từ ERP có lớp chữ: đọc đúng từng cột, không đoán SL/giá từ cả dòng
             lines = lines_from_erp_rows(erp_rows, po_no, prof, store.items_for_customer(customer), data_store=store, tare_val=tare_v)

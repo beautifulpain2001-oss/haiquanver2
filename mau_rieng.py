@@ -37,6 +37,7 @@ ITEM_TOKENS = [
     ("dvt_hoa", "Đơn vị tính viết hoa chữ đầu"),
     ("quy_cach", "Quy cách 'phi x dày x dài' (VD 114 x 2.5 x 265)"), ("phi", "Đường kính trong (số)"), ("day", "Độ dày (số)"), ("dai", "Chiều dài (số)"),
     ("tc_phi", "Tiêu chuẩn đường kính trong (VD 114±0,5)"), ("tc_day", "Tiêu chuẩn độ dày (VD 2.5±0,2)"), ("tc_dai", "Tiêu chuẩn chiều dài (VD 265±2)"),
+    ("ten_xuong_dong", "Tên hàng tách 2 dòng: model/mã của khách đứng trước ở dòng trên, tên tiếng Việt (từ chữ Ống/Lõi/Bìa...) ở dòng dưới"),
     ("ma_kt", "Mã sản phẩm trên phiếu kiểm tra chất lượng (không đặt thì là mã hàng)"),
     ("sl_phay", "Số lượng dạng 8,509.0 (phẩy ngăn nghìn, như bảng kê Phụ lục X Richsound)"),
     ("thanh_tien_phay", "Thành tiền dạng 33,950,910.0 (phẩy ngăn nghìn, như bảng kê Phụ lục X Richsound)"),
@@ -164,6 +165,16 @@ def qc_values(it, qc=None):
     return out
 
 
+_TEN_VIET = re.compile(r"\s+(?=(?:Ống|Ong|Óng|Lõi|Bìa|Thùng|Pallet)\b)", re.I)
+
+
+def ten_xuong_dong(name):
+    """'16707 DUCT F42183-2 Ống lõi giấy phi 61x65x75mm' -> '16707 DUCT F42183-2' + xuống dòng + 'Ống lõi giấy phi 61x65x75mm'.
+    Tên bắt đầu ngay bằng chữ Ống/Lõi... (không có model đứng trước) thì giữ nguyên."""
+    name = str(name or "").strip()
+    return _TEN_VIET.sub("\n", name, count=1) if "\n" not in name else name
+
+
 def item_values(rec, qc_items=None):
     """Giá trị ô theo dòng hàng, mỗi mặt hàng một dict. `qc_items`: {mã hàng: mục phiếu kiểm tra chất lượng} của khách (nếu có)."""
     out = []
@@ -175,6 +186,7 @@ def item_values(rec, qc_items=None):
                     "dm_kien": float(it.get("div") or 0),
                     "bi": round(float(it.get("gross") or 0) - float(it.get("net") or 0), 6),
                     "dvt_hoa": str(it.get("unit") or "")[:1].upper() + str(it.get("unit") or "")[1:]})
+        out[-1]["ten_xuong_dong"] = ten_xuong_dong(it.get("ten_sp", ""))
         out[-1]["sl_phay"] = f"{qty:,.1f}"
         out[-1]["thanh_tien_phay"] = f"{out[-1]['thanh_tien']:,.1f}"
         out[-1].update(qc_values(it, (qc_items or {}).get(str(it.get("ma_sp") or ""))))
