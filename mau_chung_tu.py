@@ -227,7 +227,7 @@ def fill_pkl(core, wb, rec, prof, tws, title):
             ws[f"{col}{r}"] = v
         for col in "JK":
             ws[f"{col}{r}"].number_format = core.WT2
-    if not _all_div(rec, 20):  # mẫu chia 20 ống/kiện; khác định mức thì ghi công thức theo định mức thật (vẫn là công thức, sửa SL là tự tính lại)
+    if not core.best_kien_div(rec) and not _all_div(rec, 20):  # Best: luôn SL/20 như mẫu; mẫu chia 20 ống/kiện; khác định mức thì ghi công thức theo định mức thật (vẫn là công thức, sửa SL là tự tính lại)
         ws[f"C{pl.map(28)}"] = core.kien_formula(items, "I", pl.first[15]) or _kien_total(rec)
     acc3_totals(core, ws, "JK", pl.first[15] + max(len(items), 1))
     unify_pxk(ws, rec.get("pxkNo"))
@@ -261,7 +261,7 @@ def fill_pack(core, wb, rec, prof, tws, title):
             ws[f"{col}{r}"] = v
         for col in "EF":
             ws[f"{col}{r}"].number_format = core.WT2
-    if not _all_div(rec, 20):
+    if not core.best_kien_div(rec) and not _all_div(rec, 20):
         ws[f"B{pl.map(32)}"] = core.kien_formula(items, "D", pl.first[18]) or _kien_total(rec)
     acc3_totals(core, ws, "EF", pl.first[18] + max(len(items), 1))
     unify_pxk(ws, rec.get("pxkNo"))
